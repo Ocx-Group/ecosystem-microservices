@@ -16,13 +16,13 @@ internal static class SessionTokens
 
     public static string Create(
         string tokenType, long brandId = 1, TimeSpan? expiresIn = null,
-        string key = Key, string issuer = Issuer, string audience = Issuer)
-        => Write(tokenType, brandId, expiresIn ?? TimeSpan.FromMinutes(5), issuer, audience,
+        string key = Key, string issuer = Issuer, string audience = Issuer, string account = "9")
+        => Write(account, tokenType, brandId, expiresIn ?? TimeSpan.FromMinutes(5), issuer, audience,
             new SigningCredentials(
                 new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)), SecurityAlgorithms.HmacSha256));
 
     public static string Unsigned(string tokenType)
-        => Write(tokenType, 1, TimeSpan.FromMinutes(5), Issuer, Issuer, null);
+        => Write("9", tokenType, 1, TimeSpan.FromMinutes(5), Issuer, Issuer, null);
 
     /// <summary>An affiliate session whose content was changed to say administrator.</summary>
     public static string Altered()
@@ -33,14 +33,14 @@ internal static class SessionTokens
     }
 
     private static string Write(
-        string tokenType, long brandId, TimeSpan expiresIn, string issuer, string audience,
+        string account, string tokenType, long brandId, TimeSpan expiresIn, string issuer, string audience,
         SigningCredentials? credentials)
     {
         var expires = DateTime.UtcNow.Add(expiresIn);
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
             issuer, audience,
             [
-                new Claim("sub", "9"),
+                new Claim("sub", account),
                 new Claim(ClaimTypes.Name, "maria"),
                 new Claim("brand_id", brandId.ToString()),
                 new Claim("token_type", tokenType),

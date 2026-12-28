@@ -1,7 +1,6 @@
 using Ecosystem.AccountService.Application.DTOs;
-using Ecosystem.AccountService.Application.Helpers;
 using Ecosystem.AccountService.Application.Queries.Affiliate;
-using Ecosystem.AccountService.Domain.Interfaces;
+using Ecosystem.AccountService.Application.Services;
 using Ecosystem.Domain.Core.MultiTenancy;
 using MediatR;
 
@@ -10,23 +9,17 @@ namespace Ecosystem.AccountService.Application.Handlers.Affiliate;
 public class GetAffiliateByVerificationCodeHandler
     : IRequestHandler<GetAffiliateByVerificationCodeQuery, PasswordResetLinkDto?>
 {
-    private readonly IUserAffiliateInfoRepository _repo;
+    private readonly IPasswordRecoveryLinks _links;
     private readonly ITenantContext _tenantContext;
-    private readonly TimeProvider _clock;
 
-    public GetAffiliateByVerificationCodeHandler(IUserAffiliateInfoRepository repo, ITenantContext tenantContext, TimeProvider clock)
+    public GetAffiliateByVerificationCodeHandler(IPasswordRecoveryLinks links, ITenantContext tenantContext)
     {
-        _repo = repo;
+        _links = links;
         _tenantContext = tenantContext;
-        _clock = clock;
     }
 
     public async Task<PasswordResetLinkDto?> Handle(GetAffiliateByVerificationCodeQuery request, CancellationToken ct)
-    {
-        var stored = PasswordResetCode.ToStoredIfCurrent(request.VerificationCode, _clock.GetUtcNow());
-        if (stored is null) return null;
-
-        var result = await _repo.GetAffiliateByVerificationCodeAsync(stored, _tenantContext.TenantId);
-        return result is null ? null : new PasswordResetLinkDto(result.Username, result.UpdatedAt);
-    }
+        => await _links.FindAsync(request.VerificationCode, _tenantContext.TenantId) is var (affiliate, sentAt)
+            ? new PasswordResetLinkDto(affiliate.Username, sentAt)
+            : null;
 }

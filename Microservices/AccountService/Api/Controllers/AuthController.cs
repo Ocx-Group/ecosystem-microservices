@@ -12,16 +12,20 @@ namespace Ecosystem.AccountService.Api.Controllers;
 public class AuthController : BaseController
 {
     private readonly IMediator _mediator;
+    private readonly string? _callerAddressHeader;
 
-    public AuthController(IMediator mediator)
-        => _mediator = mediator;
+    public AuthController(IMediator mediator, IConfiguration configuration)
+    {
+        _mediator = mediator;
+        _callerAddressHeader = configuration["CallerAddressHeader"];
+    }
 
     [HttpPost("login")]
     public async Task<IActionResult> UserAuthentication(
         [FromBody] UserAuthenticationCommand command, CancellationToken ct)
     {
-        // Set by Cloudflare. It only decides which attempts count together, so forging it grants nothing.
-        var address = Request.Headers["CF-Connecting-IP"].ToString();
+        // Only the network in front of the service can vouch for it, so it is not read unless it is set up.
+        var address = string.IsNullOrEmpty(_callerAddressHeader) ? null : Request.Headers[_callerAddressHeader].ToString();
         var result = await _mediator.Send(command with { CallerAddress = address }, ct);
 
         if (!result.IsAuthenticated)

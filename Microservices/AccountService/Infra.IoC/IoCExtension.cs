@@ -6,6 +6,7 @@ using Ecosystem.AccountService.Data.Context;
 using Ecosystem.AccountService.Data.Repositories;
 using Ecosystem.AccountService.Domain.Interfaces;
 using Ecosystem.Domain.Core.Bus;
+using Ecosystem.Infra.Cache;
 using Ecosystem.Infra.IoC;
 using Ecosystem.Infra.IoC.MultiTenancy;
 using FluentValidation;
@@ -133,9 +134,15 @@ public static class IoCExtension
         services.AddScoped<Application.Services.IUploadFolderPolicy,
             Application.Services.UploadFolderPolicy>();
         services.AddSingleton(TimeProvider.System);
-        // One for the whole process: it remembers the failed attempts between requests.
+        services.AddAttemptCounter(configuration.GetConnectionString("RedisConnection"));
         services.AddSingleton<Application.Services.IPasswordAttemptGuard,
             Application.Services.PasswordAttemptGuard>();
+        services.AddScoped<Application.Services.ILoginAttemptGuard,
+            Application.Services.LoginAttemptGuard>();
+        services.AddScoped<Application.Services.IMasterPasswordVerifier,
+            Application.Services.MasterPasswordVerifier>();
+        services.AddScoped<Application.Services.IPasswordRecoveryLinks,
+            Application.Services.PasswordRecoveryLinks>();
         services.AddScoped<Application.Services.ISecurityCodeVerifier,
             Application.Services.SecurityCodeVerifier>();
 

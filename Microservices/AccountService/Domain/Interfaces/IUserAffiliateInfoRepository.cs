@@ -33,7 +33,6 @@ public interface IUserAffiliateInfoRepository
     Task<UsersAffiliate> UpdateVerificationCodeAffiliateAsync(UsersAffiliate affiliate);
     Task<UsersAffiliate?> FindAffiliateByIdAsync(int id, long brandId);
     Task<int> GetTotalActiveMembers(long brandId);
-    Task<UsersAffiliate?> GetAffiliateByVerificationCodeAsync(string code, long brandId);
     Task<List<CountryNetwork>> TotalAffiliatesByCountry(long brandId);
     Task<int> GetDirectAffiliatesCount(int affiliateId);
     Task<long[]> WhatUsersHave2Children(long[] affiliateIds);

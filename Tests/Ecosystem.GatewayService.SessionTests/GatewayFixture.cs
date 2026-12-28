@@ -45,6 +45,10 @@ public class GatewayFixture : IAsyncLifetime
     /// <summary>When on, the request is read as in production and the filters of each action run too.</summary>
     protected virtual bool ReadsRequest => false;
 
+    /// <summary>Requests allowed in ten seconds. So many that only the tests about them notice.</summary>
+    protected virtual string[] RateLimits =>
+        ["--RateLimiting:PermitLimit=1000000", "--RateLimiting:LoginPermitLimit=1000000"];
+
     private static readonly (string Cluster, string Assembly)[] Services =
     [
         ("account-cluster", "Ecosystem.AccountService.Api"),
@@ -74,13 +78,13 @@ public class GatewayFixture : IAsyncLifetime
             $"--urls={GatewayAddress}",
             $"--contentRoot={GatewayDirectory}",
             "--environment=Production",
-            "--RateLimiting:PermitLimit=1000000",
             "--Logging:LogLevel:Default=Error",
             "--Logging:LogLevel:Yarp=Error",
             $"--SessionProtection:Enforce={EnforcesSession}",
             $"--Jwt:Key={SessionTokens.Key}",
             $"--Jwt:Issuer={SessionTokens.Issuer}",
             $"--Jwt:Audience={SessionTokens.Issuer}",
+            .. RateLimits,
         ];
 
         foreach (var (cluster, assembly) in Services)
@@ -257,4 +261,17 @@ public sealed class ReadingGatewayFixture : GatewayFixture
 public sealed class ObservingReadingGatewayFixture : ObservingGatewayFixture
 {
     protected override bool ReadsRequest => true;
+}
+
+/// <summary>Few requests and a window that does not end during the tests, so each one can be counted.</summary>
+public sealed class LimitedGatewayFixture : GatewayFixture
+{
+    public const int PermitLimit = 20;
+    public const int LoginPermitLimit = 5;
+
+    protected override string[] RateLimits =>
+    [
+        $"--RateLimiting:PermitLimit={PermitLimit}", $"--RateLimiting:LoginPermitLimit={LoginPermitLimit}",
+        "--RateLimiting:WindowSeconds=600", "--RateLimiting:QueueLimit=0",
+    ];
 }

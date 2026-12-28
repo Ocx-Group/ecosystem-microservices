@@ -19,6 +19,7 @@
         <ProjectReference Include="..\Data\Ecosystem.AccountService.Data.csproj" />
         <ProjectReference Include="..\Domain\Ecosystem.AccountService.Domain.csproj" />
         <ProjectReference Include="..\..\..\Infra.Bus\Ecosystem.Infra.Bus.csproj" />
+        <ProjectReference Include="..\..\..\Infra.Cache\Ecosystem.Infra.Cache.csproj" />
         <ProjectReference Include="..\..\..\Infra.IoC\Ecosystem.Infra.IoC.csproj" />
     </ItemGroup>
 

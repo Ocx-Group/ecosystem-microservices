@@ -1,9 +1,7 @@
 using System.Text;
-using System.Threading.RateLimiting;
 using Ecosystem.GatewayService.Api.Middlewares;
 using Ecosystem.GatewayService.Api.Security;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -41,29 +39,7 @@ builder.Services.AddReverseProxy()
 // =============================================================================
 // Rate Limiting
 // =============================================================================
-builder.Services.AddRateLimiter(options =>
-{
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-
-    options.AddFixedWindowLimiter("global", limiter =>
-    {
-        limiter.PermitLimit = builder.Configuration.GetValue("RateLimiting:PermitLimit", 100);
-        limiter.Window = TimeSpan.FromSeconds(builder.Configuration.GetValue("RateLimiting:WindowSeconds", 10));
-        limiter.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-        limiter.QueueLimit = builder.Configuration.GetValue("RateLimiting:QueueLimit", 10);
-    });
-
-    options.OnRejected = async (context, cancellationToken) =>
-    {
-        context.HttpContext.Response.ContentType = "application/json";
-        await context.HttpContext.Response.WriteAsJsonAsync(new
-        {
-            success = false,
-            code = StatusCodes.Status429TooManyRequests,
-            message = "Too many requests. Please try again later."
-        }, cancellationToken);
-    };
-});
+builder.Services.AddRequestLimits(builder.Configuration);
 
 // =============================================================================
 // CORS
@@ -170,7 +146,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseCors("gateway-cors");
-app.UseRateLimiter();
+app.UseRequestLimits();
 app.UseMiddleware<ExceptionMiddleware>();
 app.UseAuthentication();
 app.UseAuthorization();

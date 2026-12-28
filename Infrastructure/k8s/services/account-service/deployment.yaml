@@ -74,6 +74,14 @@ spec:
                 secretKeyRef:
                   name: db-credentials
                   key: connection-string
+            # The copies of the service count failed logins together here. Without it
+            # each one counts on its own, so it is not required to start.
+            - name: ConnectionStrings__RedisConnection
+              valueFrom:
+                secretKeyRef:
+                  name: redis-credentials
+                  key: connection-string
+                  optional: true
             - name: RabbitMQ__Host
               valueFrom:
                 secretKeyRef:

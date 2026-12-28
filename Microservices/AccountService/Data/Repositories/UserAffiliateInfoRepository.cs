@@ -219,9 +219,6 @@ public class UserAffiliateInfoRepository : BaseRepository, IUserAffiliateInfoRep
         return await Context.UsersAffiliates.CountAsync(x => x.Status == 1 && x.BrandId == brandId);
     }
 
-    public Task<UsersAffiliate?> GetAffiliateByVerificationCodeAsync(string code, long brandId)
-        => Context.UsersAffiliates.FirstOrDefaultAsync(x => x.VerificationCode == code && x.BrandId == brandId);
-
     public async Task<List<CountryNetwork>> TotalAffiliatesByCountry(long brandId)
     {
         var countryNetworks = new List<CountryNetwork>();

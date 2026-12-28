@@ -13,6 +13,10 @@ public class LoginMovementsRepository : BaseRepository, ILoginMovementsRepositor
         => Context.LoginMovements.Where(x => x.AffiliateId == affiliateId && x.BrandId == brandId)
             .OrderByDescending(x => x.CreatedAt).Take(10).ToListAsync();
 
+    public Task<bool> HasLoggedInFromAsync(long accountId, long brandId, string ipAddress)
+        => Context.LoginMovements.AnyAsync(
+            x => x.AffiliateId == accountId && x.BrandId == brandId && x.IpAddress == ipAddress);
+
     public async Task<LoginMovement> CreateAsync(LoginMovement loginMovement)
     {
         var today = DateTime.Now;

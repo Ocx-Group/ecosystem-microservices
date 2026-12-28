@@ -2,6 +2,7 @@ using AutoMapper;
 using Ecosystem.AccountService.Application.Commands.User;
 using Ecosystem.AccountService.Application.DTOs;
 using Ecosystem.AccountService.Application.Helpers;
+using Ecosystem.AccountService.Application.Services;
 using Ecosystem.AccountService.Domain.Interfaces;
 using Ecosystem.Domain.Core.MultiTenancy;
 using MediatR;
@@ -13,12 +14,15 @@ public class UpdatePasswordHandler : IRequestHandler<UpdatePasswordCommand, User
     private readonly IUserRepository _userRepository;
     private readonly ITenantContext _tenantContext;
     private readonly IMapper _mapper;
+    private readonly IPasswordAttemptGuard _attempts;
 
-    public UpdatePasswordHandler(IUserRepository userRepository, ITenantContext tenantContext, IMapper mapper)
+    public UpdatePasswordHandler(
+        IUserRepository userRepository, ITenantContext tenantContext, IMapper mapper, IPasswordAttemptGuard attempts)
     {
         _userRepository = userRepository;
         _tenantContext = tenantContext;
         _mapper = mapper;
+        _attempts = attempts;
     }
 
     public async Task<UserDto?> Handle(UpdatePasswordCommand request, CancellationToken cancellationToken)
@@ -31,7 +35,8 @@ public class UpdatePasswordHandler : IRequestHandler<UpdatePasswordCommand, User
         if (user is null)
             return null;
 
-        if (!PasswordHelper.VerifyPassword(user.Password, request.Password))
+        if (await _attempts.TryAsync($"session:user:{user.Id}", "session",
+                () => Task.FromResult(PasswordHelper.VerifyPassword(user.Password, request.Password))) is not PasswordAttempt.Accepted)
             return null;
 
         user.Password = PasswordHelper.HashPassword(request.NewPassword);

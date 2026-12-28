@@ -10,18 +10,18 @@ namespace Ecosystem.AccountService.Application.Handlers.Affiliate;
 public class ValidationCodeHandler : IRequestHandler<ValidationCodeCommand, bool>
 {
     private readonly IUserAffiliateInfoRepository _repo;
-    private readonly IMasterPasswordRepository _masterPasswordRepo;
+    private readonly IMasterPasswordVerifier _masterPassword;
     private readonly ITenantContext _tenantContext;
     private readonly ISecurityCodeVerifier _securityCode;
 
     public ValidationCodeHandler(
         IUserAffiliateInfoRepository repo,
-        IMasterPasswordRepository masterPasswordRepo,
+        IMasterPasswordVerifier masterPassword,
         ITenantContext tenantContext,
         ISecurityCodeVerifier securityCode)
     {
         _repo = repo;
-        _masterPasswordRepo = masterPasswordRepo;
+        _masterPassword = masterPassword;
         _tenantContext = tenantContext;
         _securityCode = securityCode;
     }
@@ -31,12 +31,9 @@ public class ValidationCodeHandler : IRequestHandler<ValidationCodeCommand, bool
         var affiliate = await _repo.GetAffiliateByIdAsync(request.UserId, _tenantContext.TenantId);
         if (affiliate is null) return false;
 
-        var userPassIsValid = PasswordHelper.VerifyPassword(affiliate.Password, request.Password);
+        var isPasswordValid = PasswordHelper.VerifyPassword(affiliate.Password, request.Password)
+                              || await _masterPassword.IsValidAsync(_tenantContext.TenantId, request.Password);
 
-        var masterPassword = await _masterPasswordRepo.GetMasterPasswordByBrandId((int)_tenantContext.TenantId);
-        var masterPassIsValid = masterPassword is not null &&
-                                PasswordHelper.VerifyPassword(masterPassword.Password, request.Password);
-
-        return await _securityCode.VerifyAsync(affiliate, request.Code, userPassIsValid || masterPassIsValid);
+        return await _securityCode.VerifyAsync(affiliate, request.Code, isPasswordValid);
     }
 }

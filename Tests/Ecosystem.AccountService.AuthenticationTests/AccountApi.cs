@@ -12,6 +12,7 @@ using Ecosystem.AccountService.Domain.Interfaces;
 using Ecosystem.AccountService.Domain.Models;
 using Ecosystem.AccountService.Infra.IoC;
 using Ecosystem.Domain.Core.Bus;
+using Ecosystem.Domain.Core.Caching;
 using Ecosystem.Domain.Core.Events;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -39,12 +40,25 @@ public sealed class AccountApi : IAsyncLifetime
 
     private WebApplication _service = null!;
 
+    /// <summary>Where the network in front of the service leaves the address of the caller, if it does.</summary>
+    public string? CallerAddressHeader { get; init; } = "X-Real-IP";
+
+    /// <summary>Set it to run several copies of the service that count together.</summary>
+    public IAttemptCounter? Counter { get; init; }
+
     public HttpClient Client { get; } = new();
     public Clock Clock { get; } = new();
     public List<SendEmailEvent> Emails { get; } = [];
     public List<AffiliatesBtc> WithdrawalAddresses { get; } = [];
     public Table<UsersAffiliate> Affiliates { get; } = new();
     public Table<User> Users { get; } = new();
+    public List<LoginMovement> Logins { get; } = [];
+
+    /// <summary>Opens every affiliate of the brand. There is none unless a test sets it.</summary>
+    public string? MasterPassword { get; set; }
+
+    /// <summary>The next mail cannot be handed over.</summary>
+    public bool MailFails { get; set; }
     public List<Ticket> Tickets { get; } = [];
     public List<TicketMessage> TicketMessages { get; } = [];
 
@@ -73,6 +87,7 @@ public sealed class AccountApi : IAsyncLifetime
             ["Jwt:Issuer"] = "Ecosystem.Tests",
             ["Jwt:Audience"] = "Ecosystem.Tests",
             ["ConnectionStrings:PostgreSqlConnection"] = "Host=127.0.0.1;Port=1",
+            ["CallerAddressHeader"] = CallerAddressHeader,
         });
         builder.Services.AddControllers().AddNewtonsoftJson().AddApplicationPart(typeof(AuthController).Assembly);
         builder.Services.AddApiVersioning(options =>
@@ -92,10 +107,13 @@ public sealed class AccountApi : IAsyncLifetime
             builder.Services.Remove(hosted);
 
         builder.Services.AddSingleton<TimeProvider>(Clock);
+        if (Counter is not null) builder.Services.AddSingleton(Counter);
         Replace<IUserAffiliateInfoRepository>(builder.Services, AnswerAffiliates);
         Replace<IUserRepository>(builder.Services, AnswerUsers);
-        Replace<IMasterPasswordRepository>(builder.Services, (_, _) => Task.FromResult<MasterPassword?>(null));
-        Replace<ILoginMovementsRepository>(builder.Services, (_, args) => Task.FromResult((LoginMovement)args[0]!));
+        Replace<IMasterPasswordRepository>(builder.Services, (_, _) => Task.FromResult(MasterPassword is null
+            ? null
+            : new MasterPassword { BrandId = BrandId, Password = Hash(MasterPassword) }));
+        Replace<ILoginMovementsRepository>(builder.Services, AnswerLogins);
         Replace<IAffiliateBtcRepository>(builder.Services, (_, args) =>
         {
             WithdrawalAddresses.Add((AffiliatesBtc)args[0]!);
@@ -110,6 +128,7 @@ public sealed class AccountApi : IAsyncLifetime
                 .Invoke(null, [Activator.CreateInstance(method.ReturnType.GenericTypeArguments[0])])!);
         Replace<IEventBus>(builder.Services, (_, args) =>
         {
+            if (MailFails) return Task.FromException(new InvalidOperationException("No broker."));
             if (args[0] is SendEmailEvent email) Emails.Add(email);
             return Task.CompletedTask;
         });
@@ -143,15 +162,17 @@ public sealed class AccountApi : IAsyncLifetime
             request.Content = new StringContent(
                 JsonConvert.SerializeObject(body), Encoding.UTF8, new MediaTypeHeaderValue("application/json"));
         if (sessionToken is not null) request.Headers.Add("X-Session-Token", sessionToken);
-        if (address is not null) request.Headers.Add("CF-Connecting-IP", address);
+        if (address is not null) request.Headers.Add("X-Real-IP", address);
         using var response = await Client.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
         Assert.True(response.IsSuccessStatusCode, $"{method} {path}: {(int)response.StatusCode} {text}");
         return JObject.Parse(text);
     }
 
-    public Task<JObject> LoginAsync(string userName, string password, string? address = null)
-        => SendAsync("POST", "auth/login", new { userName, password }, address: address);
+    /// <param name="address">What the network says.</param>
+    /// <param name="ipAddress">What the page says, which is what is kept with each login.</param>
+    public Task<JObject> LoginAsync(string userName, string password, string? address = null, string? ipAddress = null)
+        => SendAsync("POST", "auth/login", new { userName, password, ipAddress }, address: address);
 
     public string SessionOf(UsersAffiliate affiliate)
         => _service.Services.GetRequiredService<IAffiliateAccessTokenIssuer>().Issue(affiliate);
@@ -185,8 +206,6 @@ public sealed class AccountApi : IAsyncLifetime
                 return Affiliates.Find(row => row.Id == (int)args[0]!);
             case nameof(IUserAffiliateInfoRepository.GetAffiliateByEmailAsync):
                 return Affiliates.Find(row => row.Email == (string)args[0]!);
-            case nameof(IUserAffiliateInfoRepository.GetAffiliateByVerificationCodeAsync):
-                return Affiliates.Find(row => row.VerificationCode == (string)args[0]!);
             case nameof(IUserAffiliateInfoRepository.GetAffiliateByUserNameAsync):
                 return Affiliates.Find(row => row.Username.Equals((string)args[0]!, StringComparison.OrdinalIgnoreCase));
             case nameof(IUserAffiliateInfoRepository.GetAffiliateByUserNameAuthAsync):
@@ -272,11 +291,36 @@ public sealed class AccountApi : IAsyncLifetime
         }
     }
 
-    private object AnswerUsers(MethodInfo method, object?[] args) => method.Name switch
+    private object AnswerUsers(MethodInfo method, object?[] args)
     {
-        nameof(IUserRepository.GetUserByUserNameAsync) => Users.Find(row => row.Username == (string)args[0]!),
-        _ => throw new NotSupportedException(method.Name),
-    };
+        switch (method.Name)
+        {
+            case nameof(IUserRepository.GetUserByUserNameAsync):
+                return Users.Find(row => row.Username == (string)args[0]!);
+            case nameof(IUserRepository.GetUserByIdAsync):
+                return Users.Find(row => row.Id == (int)args[0]!);
+            case nameof(IUserRepository.UpdateUserAsync):
+                Users.Save((User)args[0]!, row => row.Id == ((User)args[0]!).Id);
+                return Task.FromResult((User)args[0]!);
+            default:
+                throw new NotSupportedException(method.Name);
+        }
+    }
+
+    private object AnswerLogins(MethodInfo method, object?[] args)
+    {
+        switch (method.Name)
+        {
+            case nameof(ILoginMovementsRepository.CreateAsync):
+                Logins.Add((LoginMovement)args[0]!);
+                return Task.FromResult((LoginMovement)args[0]!);
+            case "HasLoggedInFromAsync":
+                return Task.FromResult(Logins.Any(row =>
+                    (row.AffiliateId, row.BrandId, row.IpAddress) == ((long)args[0]!, (long)args[1]!, (string)args[2]!)));
+            default:
+                throw new NotSupportedException(method.Name);
+        }
+    }
 
     private static void Replace<T>(IServiceCollection services, Func<MethodInfo, object?[], object> answer)
         where T : class

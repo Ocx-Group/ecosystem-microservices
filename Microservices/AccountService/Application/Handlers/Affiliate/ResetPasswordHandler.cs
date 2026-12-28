@@ -1,5 +1,6 @@
 using Ecosystem.AccountService.Application.Commands.Affiliate;
 using Ecosystem.AccountService.Application.Helpers;
+using Ecosystem.AccountService.Application.Services;
 using Ecosystem.AccountService.Domain.Interfaces;
 using Ecosystem.Domain.Core.Bus;
 using Ecosystem.Domain.Core.Events;
@@ -13,29 +14,31 @@ public class ResetPasswordHandler : IRequestHandler<ResetPasswordCommand, bool>
     private readonly IUserAffiliateInfoRepository _repo;
     private readonly ITenantContext _tenantContext;
     private readonly IEventBus _eventBus;
-    private readonly TimeProvider _clock;
+    private readonly IPasswordRecoveryLinks _links;
+    private readonly IPasswordAttemptGuard _attempts;
 
-    public ResetPasswordHandler(IUserAffiliateInfoRepository repo, ITenantContext tenantContext, IEventBus eventBus, TimeProvider clock)
+    public ResetPasswordHandler(
+        IUserAffiliateInfoRepository repo, ITenantContext tenantContext, IEventBus eventBus,
+        IPasswordRecoveryLinks links, IPasswordAttemptGuard attempts)
     {
         _repo = repo;
         _tenantContext = tenantContext;
         _eventBus = eventBus;
-        _clock = clock;
+        _links = links;
+        _attempts = attempts;
     }
 
     public async Task<bool> Handle(ResetPasswordCommand request, CancellationToken ct)
     {
         if (!PasswordHelper.IsAcceptable(request.Password)) return false;
 
-        var stored = PasswordResetCode.ToStoredIfCurrent(request.VerificationCode, _clock.GetUtcNow());
-        if (stored is null) return false;
-
-        var user = await _repo.GetAffiliateByVerificationCodeAsync(stored, _tenantContext.TenantId);
-        if (user is null) return false;
+        var link = await _links.FindAsync(request.VerificationCode, _tenantContext.TenantId);
+        if (link is not { Affiliate: var user }) return false;
 
         user.Password = PasswordHelper.HashPassword(request.Password);
         user.VerificationCode = null;
         await _repo.UpdateAffiliateAsync(user);
+        await _attempts.ForgetAsync(LoginAccounts.Affiliate(user.Id));
 
         await _eventBus.Publish(new SendEmailEvent(
             "password_change_confirmation",

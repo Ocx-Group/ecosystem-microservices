@@ -1,4 +1,5 @@
 using Ecosystem.AccountService.Domain.Models;
+using Ecosystem.Infra.Cache;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -89,6 +90,28 @@ public sealed class AccountTakeoverTests : IAsyncLifetime
         Assert.True((bool)(await _api.LoginAsync("maria", AccountApi.NewPassword))["success"]!);
     }
 
+    [Fact]
+    public async Task UsedLink_DoesNotComeBackWhenAnotherOneIsAskedFor()
+    {
+        var used = await RequestRecoveryAsync();
+        await ResetAsync(used);
+        _api.Clock.Advance(TimeSpan.FromMinutes(6));
+        await RequestRecoveryAsync();
+
+        Assert.False((bool)(await OpenAsync(used))["success"]!);
+        await AssertDoesNotResetAsync(used);
+    }
+
+    /// <summary>Whoever changes the password from inside leaves nothing pending in the mailbox.</summary>
+    [Fact]
+    public async Task ChangingThePassword_EndsTheLinksAlreadySent()
+    {
+        var link = await RequestRecoveryAsync();
+        Assert.True((bool)(await ChangePasswordAsync(AccountApi.Password))["success"]!);
+
+        await AssertDoesNotResetAsync(link);
+    }
+
     /// <summary>The screen gives ten minutes to open the link and another ten to write the password.</summary>
     [Fact]
     public async Task RecoveryLink_LastsWhatTheScreenAllows()
@@ -107,7 +130,34 @@ public sealed class AccountTakeoverTests : IAsyncLifetime
 
         await AssertDoesNotResetAsync(code);
         await AssertDoesNotResetAsync("9" + code);
-        await AssertDoesNotResetAsync($"{_api.Clock.GetUtcNow().AddDays(1).ToUnixTimeSeconds()}-{code.Split('-').Last()}");
+        // Its date changed to tomorrow.
+        var parts = code.Split('-');
+        parts[^2] = _api.Clock.GetUtcNow().AddDays(1).ToUnixTimeSeconds().ToString();
+        await AssertDoesNotResetAsync(string.Join('-', parts));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("-")]
+    [InlineData("--")]
+    [InlineData("9-99999999999-")]
+    [InlineData("99999999999999999999-99999999999999999999-ab")]
+    [InlineData("9-99999999999-zz")]
+    public async Task SomethingElse_IsNotARecoveryLink(string code)
+    {
+        await RequestRecoveryAsync();
+
+        await AssertDoesNotResetAsync(code);
+    }
+
+    [Fact]
+    public async Task RecoveryLink_IsOnlyForTheAccountItWasSentTo()
+    {
+        var code = await RequestRecoveryAsync();
+        _api.Affiliates.Rows.Single(row => row.Id == 10).VerificationCode = _api.Maria.VerificationCode;
+
+        Assert.False((bool)(await ResetAsync("10" + code[code.IndexOf('-')..]))["success"]!);
+        Assert.False((bool)(await _api.LoginAsync("pedro", AccountApi.NewPassword))["success"]!);
     }
 
     [Theory]
@@ -134,16 +184,68 @@ public sealed class AccountTakeoverTests : IAsyncLifetime
         Assert.True((bool)(await ResetAsync(code))["success"]!);
     }
 
+    /// <summary>Anyone can ask for it in someone else's name, so asking again must not undo anything.</summary>
     [Fact]
-    public async Task RecoveryRequest_AfterAMinuteSendsAnotherLink()
+    public async Task RecoveryRequest_LeavesTheLinksAlreadySentWorking()
     {
         var first = await RequestRecoveryAsync();
-        _api.Clock.Advance(TimeSpan.FromSeconds(61));
+        _api.Clock.Advance(TimeSpan.FromMinutes(6));
         var second = await RequestRecoveryAsync();
 
         Assert.NotEqual(first, second);
-        await AssertDoesNotResetAsync(first);
-        Assert.True((bool)(await ResetAsync(second))["success"]!);
+        // The reset screen counts its ten minutes from when each one was sent.
+        Assert.Equal(_api.Clock.GetUtcNow().DateTime.AddMinutes(-6), (DateTime)(await OpenAsync(first))["data"]!["updated_at"]!);
+        Assert.Equal(_api.Clock.GetUtcNow().DateTime, (DateTime)(await OpenAsync(second))["data"]!["updated_at"]!);
+        Assert.True((bool)(await ResetAsync(first))["success"]!);
+        // Once the password changes, none of them is good any more.
+        Assert.False((bool)(await OpenAsync(second))["success"]!);
+        Assert.False((bool)(await ResetAsync(second, "Otra#2028-clave"))["success"]!);
+    }
+
+    [Fact]
+    public async Task RecoveryRequest_LeavesTheWithdrawalCodeWorking()
+    {
+        var code = await RequestShortCodeAsync();
+
+        var link = await RequestRecoveryAsync();
+
+        Assert.True(await ValidateAsync(code, AccountApi.Password));
+        Assert.True((bool)(await ResetAsync(link))["success"]!);
+    }
+
+    [Fact]
+    public async Task RecoveryRequests_AllDayLong_SendFewMailsAndTheLastOneCanAlwaysBeOpened()
+    {
+        for (var i = 0; i < 60; i++)
+        {
+            await RequestRecoveryAsync();
+            // Whoever owns the account may be asking now: the screen gives ten minutes to open it.
+            var sent = (DateTime)(await OpenAsync(_api.MailedCode("password_recovery")))["data"]!["updated_at"]!;
+            Assert.InRange(_api.Clock.GetUtcNow().DateTime - sent, TimeSpan.Zero, TimeSpan.FromMinutes(5));
+            _api.Clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        Assert.InRange(_api.Emails.Count, 1, 12);
+    }
+
+    [Fact]
+    public async Task RecoveryMailThatCouldNotBeSent_CanBeAskedForAgain()
+    {
+        _api.MailFails = true;
+        await Assert.ThrowsAnyAsync<Exception>(RequestRecoveryAsync);
+        _api.MailFails = false;
+
+        Assert.True((bool)(await ResetAsync(await RequestRecoveryAsync()))["success"]!);
+    }
+
+    [Fact]
+    public async Task RecoveryRequest_DoesNotTellWhoIsRegistered()
+    {
+        var registered = await _api.SendAsync("POST", "useraffiliateinfo/sendEmailToChangePassword", "maria@example.com");
+        var unknown = await _api.SendAsync("POST", "useraffiliateinfo/sendEmailToChangePassword", "nadie@example.com");
+
+        Assert.Equal(registered.ToString(), unknown.ToString());
+        Assert.Single(_api.Emails);
     }
 
     // ---- Codes for withdrawals ----------------------------------------------------------------
@@ -179,6 +281,45 @@ public sealed class AccountTakeoverTests : IAsyncLifetime
         var next = await RequestShortCodeAsync();
         for (var i = 0; i < 4; i++) Assert.False(await ValidateAsync("000000", AccountApi.Password));
         Assert.True(await ValidateAsync(next, AccountApi.Password));
+    }
+
+    /// <summary>A new code gives five more attempts, so what counts is how many fail in a day.</summary>
+    [Fact]
+    public async Task GuessingTheCode_WithNewCodesEndsToo()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            await RequestShortCodeAsync();
+            for (var j = 0; j < 4; j++) Assert.False(await ValidateAsync("000000", AccountApi.Password));
+        }
+
+        Assert.False(await ValidateAsync(await RequestShortCodeAsync(), AccountApi.Password));
+
+        _api.Clock.Advance(TimeSpan.FromHours(25));
+        Assert.True(await ValidateAsync(await RequestShortCodeAsync(), AccountApi.Password));
+    }
+
+    [Fact]
+    public async Task CodeRequests_DoNotFloodTheMailboxAndTheLastOneWorks()
+    {
+        for (var i = 0; i < 50; i++) await RequestShortCodeAsync();
+
+        Assert.InRange(_api.Emails.Count, 1, 10);
+        Assert.True(await ValidateAsync(await RequestShortCodeAsync(), AccountApi.Password));
+    }
+
+    /// <summary>With their own code anyone could ask whether a password is the one that opens every account.</summary>
+    [Fact]
+    public async Task GuessingTheMasterPassword_ThroughTheCodeIsStopped()
+    {
+        _api.MasterPassword = "Maestra#2026";
+        var code = await RequestShortCodeAsync();
+        Assert.True(await ValidateAsync(code, "Maestra#2026"));
+
+        for (var i = 0; i < 100; i++) await ValidateAsync(code, $"mala-{i}");
+
+        Assert.False(await ValidateAsync(code, "Maestra#2026"));
+        Assert.True(await ValidateAsync(code, AccountApi.Password));
     }
 
     /// <summary>Otherwise an outsider could keep the owner from ever withdrawing.</summary>
@@ -248,6 +389,167 @@ public sealed class AccountTakeoverTests : IAsyncLifetime
 
         Assert.False((bool)(await _api.LoginAsync("admin", "Admin#2026", "203.0.113.5"))["success"]!);
         Assert.True((bool)(await _api.LoginAsync("admin", "Admin#2026", "198.51.100.20"))["success"]!);
+    }
+
+    /// <summary>Those who sign in with Google may not have one.</summary>
+    [Fact]
+    public async Task AccountWithoutPassword_IsNotOpenedWithAny()
+    {
+        _api.MasterPassword = "Maestra#2026";
+        _api.Maria.Password = null;
+
+        Assert.False((bool)(await _api.LoginAsync("maria", "Maestra#2026"))["success"]!);
+        Assert.False((bool)(await _api.LoginAsync("maria", ""))["success"]!);
+    }
+
+    [Fact]
+    public async Task CopiesOfTheService_CountTogether()
+    {
+        var counter = new MemoryAttemptCounter(new Clock());
+        AccountApi[] copies = [new() { Counter = counter }, new() { Counter = counter }];
+        await Task.WhenAll(copies.Select(copy => copy.InitializeAsync()));
+        try
+        {
+            var evaluated = 0;
+            for (var i = 0; i < 150; i++)
+                if (!IsBlocked(await copies[i % 2].LoginAsync("maria", $"mala-{i}"))) evaluated++;
+
+            Assert.Equal(100, evaluated);
+        }
+        finally
+        {
+            await Task.WhenAll(copies.Select(copy => copy.DisposeAsync()));
+        }
+    }
+
+    [Fact]
+    public async Task AttemptsAtTheSameTime_CountOneByOne()
+    {
+        var answers = await Task.WhenAll(Enumerable.Range(0, 300).Select(i => _api.LoginAsync("maria", $"mala-{i}")));
+
+        Assert.Equal(100, answers.Count(answer => !IsBlocked(answer)));
+    }
+
+    /// <summary>Nobody should be able to keep the owner out by failing on purpose.</summary>
+    [Fact]
+    public async Task OwnerInAUsualPlace_GetsInWhileSomeoneElseIsGuessing()
+    {
+        await _api.LoginAsync("maria", AccountApi.Password, ipAddress: "198.51.100.20");
+        for (var i = 0; i < 100; i++) await _api.LoginAsync("maria", $"mala-{i}", ipAddress: "203.0.113.5");
+
+        Assert.True(IsBlocked(await _api.LoginAsync("maria", AccountApi.Password, ipAddress: "203.0.113.5")));
+        Assert.True(IsBlocked(await _api.LoginAsync("maria", AccountApi.Password)));
+        Assert.True((bool)(await _api.LoginAsync("maria", AccountApi.Password, ipAddress: "198.51.100.20"))["success"]!);
+    }
+
+    [Fact]
+    public async Task UsualPlace_IsNotAnUnlimitedOne()
+    {
+        await _api.LoginAsync("maria", AccountApi.Password, ipAddress: "198.51.100.20");
+        for (var i = 0; i < 110; i++) await _api.LoginAsync("maria", $"mala-{i}", ipAddress: "198.51.100.20");
+
+        Assert.True(IsBlocked(await _api.LoginAsync("maria", AccountApi.Password, ipAddress: "198.51.100.20")));
+    }
+
+    /// <summary>The place counts for the account that used it, not for any other.</summary>
+    [Fact]
+    public async Task UsualPlaceOfSomeoneElse_DoesNotHelp()
+    {
+        await _api.LoginAsync("pedro", "Pedro#2026", ipAddress: "203.0.113.5");
+        for (var i = 0; i < 100; i++) await _api.LoginAsync("maria", $"mala-{i}", ipAddress: "203.0.113.5");
+
+        Assert.True(IsBlocked(await _api.LoginAsync("maria", AccountApi.Password, ipAddress: "203.0.113.5")));
+    }
+
+    /// <summary>One common password against many accounts never fails twice on the same one.</summary>
+    [Fact]
+    public async Task SamePasswordOnManyAccounts_IsStopped()
+    {
+        for (var i = 0; i < 30; i++) _api.Affiliates.Rows.Add(AccountApi.NewAffiliate(100 + i, $"u{i}", $"Clave#{i}"));
+        _api.Affiliates.Rows.Add(AccountApi.NewAffiliate(200, "lucia", "Comun#2026"));
+        await _api.LoginAsync("lucia", "Comun#2026", ipAddress: "198.51.100.20");
+
+        for (var i = 0; i < 30; i++) await _api.LoginAsync($"u{i}", "Comun#2026", $"203.0.113.{i}");
+
+        Assert.True(IsBlocked(await _api.LoginAsync("lucia", "Comun#2026", "203.0.113.99", "203.0.113.99")));
+        // Whoever really has that password gets in from where they always do, and the rest notice nothing.
+        Assert.True((bool)(await _api.LoginAsync("lucia", "Comun#2026", ipAddress: "198.51.100.20"))["success"]!);
+        Assert.True((bool)(await _api.LoginAsync("u3", "Clave#3"))["success"]!);
+
+        _api.Clock.Advance(TimeSpan.FromHours(25));
+        Assert.True((bool)(await _api.LoginAsync("lucia", "Comun#2026"))["success"]!);
+    }
+
+    [Fact]
+    public async Task SamePassword_CountsOncePerAccountAndOnlyWhenItFails()
+    {
+        for (var i = 0; i < 30; i++) _api.Affiliates.Rows.Add(AccountApi.NewAffiliate(100 + i, $"u{i}", "Comun#2026"));
+        for (var i = 0; i < 30; i++) await _api.LoginAsync("maria", "Comun#2026");
+
+        for (var i = 0; i < 30; i++) Assert.True((bool)(await _api.LoginAsync($"u{i}", "Comun#2026"))["success"]!);
+    }
+
+    [Fact]
+    public async Task MasterPassword_StillOpensTheAccounts()
+    {
+        _api.MasterPassword = "Maestra#2026";
+
+        for (var i = 0; i < 150; i++) Assert.True((bool)(await _api.LoginAsync("maria", "Maestra#2026"))["success"]!);
+    }
+
+    /// <summary>It is the same for all of them, so spreading the attempts must not give any more.</summary>
+    [Fact]
+    public async Task GuessingTheMasterPassword_OverManyAccountsIsStopped()
+    {
+        _api.MasterPassword = "Maestra#2026";
+        for (var i = 0; i < 25; i++) _api.Affiliates.Rows.Add(AccountApi.NewAffiliate(100 + i, $"u{i}", $"Clave#{i}"));
+
+        for (var i = 0; i < 100; i++) await _api.LoginAsync($"u{i % 25}", $"mala-{i}");
+
+        Assert.False((bool)(await _api.LoginAsync("maria", "Maestra#2026"))["success"]!);
+        Assert.True((bool)(await _api.LoginAsync("maria", AccountApi.Password))["success"]!);
+        Assert.True((bool)(await _api.LoginAsync("u3", "Clave#3"))["success"]!);
+
+        _api.Clock.Advance(TimeSpan.FromMinutes(16));
+        Assert.True((bool)(await _api.LoginAsync("maria", "Maestra#2026"))["success"]!);
+    }
+
+    [Fact]
+    public async Task RecoveringThePassword_EndsTheBlock()
+    {
+        for (var i = 0; i < 100; i++) await _api.LoginAsync("maria", $"mala-{i}");
+        await ResetAsync(await RequestRecoveryAsync());
+
+        Assert.True((bool)(await _api.LoginAsync("maria", AccountApi.NewPassword))["success"]!);
+    }
+
+    [Fact]
+    public async Task StolenPanelSession_CannotGuessTheCurrentPassword()
+    {
+        for (var i = 0; i < 10; i++) await ChangePanelPasswordAsync($"mala-{i}");
+
+        Assert.False((bool)(await ChangePanelPasswordAsync("Admin#2026"))["success"]!);
+
+        _api.Clock.Advance(TimeSpan.FromMinutes(16));
+        Assert.True((bool)(await ChangePanelPasswordAsync("Admin#2026"))["success"]!);
+    }
+
+    /// <summary>Anyone can fill that header in unless the network in front of the service does it.</summary>
+    [Fact]
+    public async Task AddressNobodyVouchesFor_IsNotUsed()
+    {
+        var api = new AccountApi { CallerAddressHeader = null };
+        await api.InitializeAsync();
+        try
+        {
+            for (var i = 0; i < 20; i++) await api.LoginAsync("maria", $"mala-{i}", "203.0.113.5");
+
+            Assert.True((bool)(await api.LoginAsync("maria", AccountApi.Password, "203.0.113.5"))["success"]!);
+        }
+        finally
+        {
+            await api.DisposeAsync();
+        }
     }
 
     /// <summary>Anyone can sign up with a free name, and only the affiliates are checked for that.</summary>
@@ -399,6 +701,15 @@ public sealed class AccountTakeoverTests : IAsyncLifetime
         await _api.SendAsync("POST", "useraffiliateinfo/generateVerificationCode/9?checkDate=false");
         return _api.MailedCode("verification_code");
     }
+
+    private Task<JObject> OpenAsync(string code)
+        => _api.SendAsync("GET", $"useraffiliateinfo/getAffiliateByVerificationCode/{code}");
+
+    private static bool IsBlocked(JObject login)
+        => !(bool)login["success"]! && ((string)login["message"]!).Contains("15 minutos");
+
+    private Task<JObject> ChangePanelPasswordAsync(string password)
+        => _api.SendAsync("PUT", "user/update_password_user/1", new { password, new_password = "Admin#2027-nueva" });
 
     private Task<JObject> ResetAsync(string code, string password = AccountApi.NewPassword)
         => _api.SendAsync("POST", "useraffiliateinfo/resetPassword", new { verificationCode = code, password });

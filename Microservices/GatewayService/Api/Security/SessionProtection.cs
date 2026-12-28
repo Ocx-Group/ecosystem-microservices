@@ -42,7 +42,7 @@ public static class SessionProtection
     /// </summary>
     private const string QueryTokenName = "access_token";
 
-    private const string Scheme = "Session";
+    public const string Scheme = "Session";
     private const string AdminPolicy = "admin-session";
     private const string AnyUserPolicy = "user-session";
     private const string OwnerPolicy = "owner-session";
@@ -316,6 +316,14 @@ public static class SessionProtection
         ("POST", "/api/{version}/invoice/sendInvitationsForUpcomingCourses", AdminPolicy),
     ];
 
+    /// <summary>Open to everyone, but with a limit of their own: see <see cref="RequestLimits"/>.</summary>
+    private static readonly (string Method, string Path)[] SignInRoutes =
+    [
+        ("POST", "/api/{version}/auth/login"),
+        ("POST", "/api/{version}/userAffiliateInfo/sendEmailToChangePassword"),
+        ("POST", "/api/{version}/userAffiliateInfo/resetPassword"),
+    ];
+
     public static IReverseProxyBuilder AddSessionProtection(
         this IReverseProxyBuilder proxy, IConfiguration configuration, string jwtKey)
     {
@@ -403,7 +411,9 @@ public static class SessionProtection
         var configured = configuration.GetSection("ReverseProxy:Routes").GetChildren().ToList();
         var routes = new List<RouteConfig>();
 
-        foreach (var (method, address, policy) in Routes)
+        var signInRoutes = SignInRoutes.Select(route => (route.Method, route.Path, Policy: (string?)null));
+        foreach (var (method, address, policy) in Routes.Select(route => (route.Method, route.Path, (string?)route.Policy))
+                     .Concat(signInRoutes))
         {
             var (path, accountParameter) = SplitAccountParameter(address);
             var segments = path.Split('/');
@@ -422,7 +432,7 @@ public static class SessionProtection
                 RouteId = $"{parent.Key}:{method}:{rest}",
                 ClusterId = parent["ClusterId"],
                 AuthorizationPolicy = policy,
-                RateLimiterPolicy = parent["RateLimiterPolicy"],
+                RateLimiterPolicy = policy is null ? RequestLimits.SignInPolicy : parent["RateLimiterPolicy"],
                 Metadata = accountParameter is null
                     ? null
                     : new Dictionary<string, string> { [AccountId] = accountParameter },
