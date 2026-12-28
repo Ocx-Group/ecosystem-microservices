@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Ecosystem.Infra.IoC.MultiTenancy;
 using Ecosystem.WalletService.Application.Commands.WalletModel1A;
 using Ecosystem.WalletService.Application.Queries.WalletModel1A;
 using Ecosystem.WalletService.Domain.Requests.WalletRequest;
@@ -24,6 +25,7 @@ public class WalletModel1AController : BaseController
     }
 
     [HttpPost("payWithMyBalance1A")]
+    [OwnAccountOnly("request", "AffiliateId")]
     public async Task<IActionResult> PayWithMyBalance([FromBody] WalletRequestModel request)
     {
         var response = await _mediator.Send(new PayWithBalance1ACommand(request));
@@ -31,6 +33,7 @@ public class WalletModel1AController : BaseController
     }
 
     [HttpPost("payWithMyServiceBalance")]
+    [OwnAccountOnly("request", "AffiliateId")]
     public async Task<IActionResult> PayWithMyServiceBalance([FromBody] WalletRequestModel request)
     {
         var response = await _mediator.Send(new PayWithServiceBalance1ACommand(request));

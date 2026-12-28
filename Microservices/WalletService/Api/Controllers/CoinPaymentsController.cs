@@ -1,6 +1,4 @@
-using System.Text;
 using Asp.Versioning;
-using Ecosystem.WalletService.Api.Middlewares;
 using Ecosystem.WalletService.Application.Commands.CoinPayments;
 using Ecosystem.WalletService.Application.Queries.CoinPayments;
 using Ecosystem.WalletService.Domain.Requests.ConPaymentRequest;
@@ -102,21 +100,5 @@ public class CoinPaymentsController : BaseController
     {
         var response = await _mediator.Send(new CreateMassWithdrawalCommand(requests));
         return response is null ? Ok(Fail("The withdrawal could not be created correctly")) : Ok(response);
-    }
-
-    /// <summary>
-    /// Re-reads the body that form binding already consumed. The provider signs the bytes exactly
-    /// as sent, so the digest cannot be checked against a re-serialised form collection.
-    /// <see cref="IpnBufferingMiddleware"/> is what makes the stream rewindable here.
-    /// </summary>
-    private async Task<string> ReadRawBody()
-    {
-        if (!Request.Body.CanSeek)
-            return string.Empty;
-
-        Request.Body.Seek(0, SeekOrigin.Begin);
-
-        using var reader = new StreamReader(Request.Body, Encoding.UTF8, leaveOpen: true);
-        return await reader.ReadToEndAsync();
     }
 }

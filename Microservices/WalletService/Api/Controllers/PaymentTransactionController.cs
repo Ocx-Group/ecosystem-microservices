@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Ecosystem.Infra.IoC.MultiTenancy;
 using Ecosystem.WalletService.Application.Commands.PaymentTransaction;
 using Ecosystem.WalletService.Application.Queries.PaymentTransaction;
 using Ecosystem.WalletService.Domain.Requests.PaymentTransaction;
@@ -16,6 +17,7 @@ public class PaymentTransactionController : BaseController
     public PaymentTransactionController(IMediator mediator) => _mediator = mediator;
 
     [HttpPost]
+    [OwnAccountOnly("request", "AffiliateId")]
     public async Task<IActionResult> CreatePaymentTransactionAsync([FromBody] PaymentTransactionRequest request)
     {
         var command = new CreatePaymentTransactionCommand

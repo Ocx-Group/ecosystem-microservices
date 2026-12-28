@@ -12,6 +12,7 @@ using Ecosystem.WalletService.Domain.Interfaces;
 using Ecosystem.WalletService.Domain.Models;
 using Ecosystem.WalletService.Domain.Responses;
 using Ecosystem.Domain.Core.MultiTenancy;
+using Ecosystem.WalletService.Domain.Services;
 using MediatR;
 using Microsoft.Extensions.Logging;
 
@@ -23,6 +24,8 @@ public class CreateWalletRequestHandler : IRequestHandler<CreateWalletRequestCom
     private readonly IWalletRequestRepository _walletRequestRepository;
     private readonly IWalletRepository _walletRepository;
     private readonly IWalletPeriodRepository _walletPeriodRepository;
+    private readonly IBalanceValidationService _balanceValidator;
+    private readonly IOperationLock _operationLock;
     private readonly IAccountServiceAdapter _accountServiceAdapter;
     private readonly ICacheService _cacheService;
     private readonly IMapper _mapper;
@@ -34,6 +37,8 @@ public class CreateWalletRequestHandler : IRequestHandler<CreateWalletRequestCom
         IWalletRequestRepository walletRequestRepository,
         IWalletRepository walletRepository,
         IWalletPeriodRepository walletPeriodRepository,
+        IBalanceValidationService balanceValidator,
+        IOperationLock operationLock,
         IAccountServiceAdapter accountServiceAdapter,
         ICacheService cacheService,
         IMapper mapper,
@@ -44,6 +49,8 @@ public class CreateWalletRequestHandler : IRequestHandler<CreateWalletRequestCom
         _walletRequestRepository = walletRequestRepository;
         _walletRepository = walletRepository;
         _walletPeriodRepository = walletPeriodRepository;
+        _balanceValidator = balanceValidator;
+        _operationLock = operationLock;
         _accountServiceAdapter = accountServiceAdapter;
         _cacheService = cacheService;
         _mapper = mapper;
@@ -63,6 +70,10 @@ public class CreateWalletRequestHandler : IRequestHandler<CreateWalletRequestCom
         if (brandConfiguration is null)
             return ResultResponse<WalletRequestDto>.Fail("Configuración de marca no disponible");
 
+        // A negative withdrawal adds to the balance instead of taking from it.
+        if (request.Amount <= 0)
+            return ResultResponse<WalletRequestDto>.Fail("El monto debe ser mayor que cero");
+
         var isDateValid = await IsWithdrawalDateAllowed(brandConfiguration);
         if (!isDateValid)
             return ResultResponse<WalletRequestDto>.Fail("La fecha de retiro no está permitida");
@@ -74,11 +85,10 @@ public class CreateWalletRequestHandler : IRequestHandler<CreateWalletRequestCom
         if (!isValid)
             return ResultResponse<WalletRequestDto>.Fail("Código de verificación inválido");
 
-        var available = await _walletRepository.GetAvailableBalanceByAffiliateId(request.AffiliateId, brandId);
-        var reverse = await _walletRepository.GetReverseBalanceByAffiliateId(request.AffiliateId, brandId) ?? 0;
-        available -= reverse;
+        await using var turn = await _operationLock.AcquireAsync(
+            OperationLockKeys.Balance(request.AffiliateId, brandId), cancellationToken);
 
-        if (request.Amount > available)
+        if (request.Amount > await _balanceValidator.GetSpendableBalance(request.AffiliateId, brandId))
             return ResultResponse<WalletRequestDto>.Fail("El monto excede el saldo disponible");
 
         if (brandConfiguration.Requires10PercentPurchaseRule &&

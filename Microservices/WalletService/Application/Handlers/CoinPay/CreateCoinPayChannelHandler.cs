@@ -2,12 +2,14 @@ using System.Text.Json;
 using Ecosystem.Domain.Core.MultiTenancy;
 using Ecosystem.WalletService.Application.Adapters;
 using Ecosystem.WalletService.Application.Commands.CoinPay;
+using Ecosystem.WalletService.Application.Services;
 using Ecosystem.WalletService.Domain.Constants;
 using Ecosystem.WalletService.Domain.Extensions;
 using Ecosystem.WalletService.Domain.Interfaces;
 using Ecosystem.WalletService.Domain.Models;
 using Ecosystem.WalletService.Domain.Requests.CoinPayRequest;
 using Ecosystem.WalletService.Domain.Responses;
+using Ecosystem.WalletService.Domain.Services;
 using MediatR;
 using Microsoft.Extensions.Logging;
 
@@ -21,17 +23,20 @@ public class CreateCoinPayChannelHandler : IRequestHandler<CreateCoinPayChannelC
 {
     private readonly ICoinPayAdapter _coinPayAdapter;
     private readonly ITransactionRepository _transactionRepository;
+    private readonly IProductValidationService _productValidator;
     private readonly ITenantContext _tenantContext;
     private readonly ILogger<CreateCoinPayChannelHandler> _logger;
 
     public CreateCoinPayChannelHandler(
         ICoinPayAdapter coinPayAdapter,
         ITransactionRepository transactionRepository,
+        IProductValidationService productValidator,
         ITenantContext tenantContext,
         ILogger<CreateCoinPayChannelHandler> logger)
     {
         _coinPayAdapter = coinPayAdapter;
         _transactionRepository = transactionRepository;
+        _productValidator = productValidator;
         _tenantContext = tenantContext;
         _logger = logger;
     }
@@ -40,6 +45,15 @@ public class CreateCoinPayChannelHandler : IRequestHandler<CreateCoinPayChannelC
         CreateCoinPayChannelCommand request, CancellationToken cancellationToken)
     {
         var brandId = _tenantContext.TenantId;
+
+        if (!await _productValidator.IsPaidBy(request.Amount, request.Products, brandId))
+        {
+            _logger.LogWarning(
+                "CoinPay purchase rejected for affiliate {AffiliateId}: {Amount} does not pay for its products",
+                request.AffiliateId, request.Amount);
+            return null;
+        }
+
         var externalIdentification = CommonExtensions.GenerateUniqueId(request.AffiliateId);
 
         var channelRequest = new CreateChannelRequest

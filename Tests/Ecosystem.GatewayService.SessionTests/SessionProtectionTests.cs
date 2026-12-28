@@ -62,6 +62,127 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
         { "PUT", "/api/v1/userAffiliateInfo/revert_activation/9" },
         { "PUT", "/api/v1/userAffiliateInfo/update_grading/9/2" },
         { "POST", "/api/v1/auth/generate_hash" },
+        { "GET", "/api/v1/userAffiliateInfo/getMonthlyRegistrationsSummary?months=3" },
+        { "GET", "/api/v1/affiliateAddress" },
+        { "POST", "/api/v1/affiliateBtc/get_affiliates_btc_by_ids" },
+        { "GET", "/api/v1/role/get_all" },
+        { "GET", "/api/v1/role/get_rol?id=5" },
+        { "GET", "/api/v1/privilege/get_all" },
+        { "GET", "/api/v1/privilege/get_privilege_rol_id?rolId=5" },
+        { "GET", "/api/v1/menuConfiguration/get_all" },
+        // The trees behind the commissions.
+        { "POST", "/api/v1/matrix/have_2_children" },
+        { "GET", "/api/v1/matrix/is_active_in_matrix?UserId=5&MatrixType=1&Cycle=1" },
+        { "GET", "/api/v1/matrix/get_upline_position_async?UserId=5&MatrixType=1&Cycle=1" },
+        { "POST", "/api/v1/leaderBoard/model4/getResultTree" },
+        { "POST", "/api/v1/leaderBoard/model4/deleteTree" },
+        { "POST", "/api/v1/leaderBoard/model5/addTree" },
+        { "POST", "/api/v1/leaderBoard/model5/deleteTree" },
+        { "POST", "/api/v1/leaderBoard/model6/addTree" },
+        { "POST", "/api/v1/leaderBoard/model6/deleteTree" },
+        // Balances, purchases and withdrawals of everyone.
+        { "GET", "/api/v1/wallet/GetAllWallets" },
+        { "GET", "/api/v1/wallet/GetWalletsRequest?userId=5" },
+        { "GET", "/api/v1/wallet/5" },
+        { "GET", "/api/v1/wallet/GetWalletByUserId/5" },
+        { "GET", "/api/v1/wallet/GetBalanceInformationAdmin" },
+        { "GET", "/api/v1/wallet/GetAllAffiliatesWithPositiveBalance" },
+        { "POST", "/api/v1/wallet/RemoveKeys" },
+        { "GET", "/api/v1/walletRequest/GetAllWalletsRequests" },
+        { "GET", "/api/v1/walletRequest/getAllWalletRequestRevertTransaction" },
+        { "GET", "/api/v1/paymentTransaction/getAllWireTransfer" },
+        { "GET", "/api/v1/invoice/GetAllInvoices?pageSize=5" },
+        { "GET", "/api/v1/invoice/GetMonthlyPurchasesSummary?months=3" },
+        { "POST", "/api/v1/invoice/RevertCoinPaymentTransactions" },
+        { "GET", "/api/v1/invoice/GetAllInvoicesForTradingAcademyPurchases" },
+        { "GET", "/api/v1/invoice/GetAllInvoicesForModelOneAndTwo" },
+        { "GET", "/api/v1/invoice/ExportToExcel" },
+        { "GET", "/api/v1/invoiceDetail/GetAllInvoicesDetails" },
+        { "GET", "/api/v1/resultsEcoPool/GetAllResultsEcoPool" },
+        { "GET", "/api/v1/walletHistory/GetAllWalletsHistories" },
+        { "GET", "/api/v1/walletHistory/5" },
+        { "POST", "/api/v1/walletHistory" },
+        { "PUT", "/api/v1/walletHistory/5" },
+        { "DELETE", "/api/v1/walletHistory/5" },
+        { "GET", "/api/v1/walletPeriod/GetAllWalletsPeriods" },
+        { "GET", "/api/v1/walletPeriod/5" },
+        { "POST", "/api/v1/walletPeriod" },
+        { "DELETE", "/api/v1/walletPeriod/5" },
+        { "GET", "/api/v1/walletRetentionConfig/GetAllWalletsRetentionConfig" },
+        { "GET", "/api/v1/walletRetentionConfig/5" },
+        { "POST", "/api/v1/walletRetentionConfig" },
+        { "DELETE", "/api/v1/walletRetentionConfig/5" },
+        { "GET", "/api/v1/walletWait/GetAllWalletsWaits" },
+        { "GET", "/api/v1/walletWait/5" },
+        { "POST", "/api/v1/walletWait" },
+        { "PUT", "/api/v1/walletWait/5" },
+        { "DELETE", "/api/v1/walletWait/5" },
+        { "GET", "/api/v1/walletWithdrawal/GetAllWalletsWithdrawals" },
+        { "GET", "/api/v1/walletWithdrawal/5" },
+        { "POST", "/api/v1/walletWithdrawal" },
+        { "PUT", "/api/v1/walletWithdrawal/5" },
+        { "DELETE", "/api/v1/walletWithdrawal/5" },
+        // Commissions: running them, or changing who qualifies.
+        { "POST", "/api/v1/modelProcess/execute_process_first" },
+        { "POST", "/api/v1/modelProcess/execute_process_second" },
+        { "POST", "/api/v1/modelProcess/eco_pool_configuration" },
+        { "GET", "/api/v1/modelProcess" },
+        { "GET", "/api/v1/modelProcess/GetProgressPercentage/5" },
+        { "POST", "/api/v1/matrixEarnings" },
+        { "PUT", "/api/v1/matrixQualification" },
+        { "GET", "/api/v1/matrixQualification/get_by_user_and_matrix_type?UserId=5&MatrixType=1" },
+        { "GET", "/api/v1/matrixQualification/process_qualification?userId=5" },
+        { "POST", "/api/v1/matrixQualification/process_qualification_admin" },
+        { "POST", "/api/v1/matrixQualification/check_qualification" },
+        { "POST", "/api/v1/matrixQualification/all_inconsistent_records" },
+        { "POST", "/api/v1/matrixQualification/process_all_qualifications" },
+        // The accounts of the company at the payment providers.
+        { "GET", "/api/v1/conPayments/profile?pbntag=x" },
+        { "GET", "/api/v1/conPayments/getDepositAddress?currency=x" },
+        { "GET", "/api/v1/conPayments/getCoinBalances?includeZeroBalances=true" },
+        { "POST", "/api/v1/coinPay/createAddress" },
+        { "GET", "/api/v1/coinPay/getTransactionById?idTransaction=5" },
+        // Products and their prices.
+        { "GET", "/api/v1/product/getAllProductsAdmin" },
+        { "POST", "/api/v1/product" },
+        { "PUT", "/api/v1/product/5" },
+        { "DELETE", "/api/v1/product/5" },
+        // Mail settings and templates.
+        { "GET", "/api/v1/email-sender-config" },
+        { "GET", "/api/v1/template" },
+        { "GET", "/api/v1/template/welcome" },
+        // Settings of the business.
+        { "POST", "/api/v1/configuration/matrix_configuration" },
+        { "GET", "/api/v1/configuration/get_matrix_configuration" },
+        { "POST", "/api/v1/configuration/product_configuration" },
+        { "GET", "/api/v1/configuration/get_product_configuration" },
+        { "POST", "/api/v1/configuration/compensation_plans_configuration" },
+        { "GET", "/api/v1/configuration/get_compensation_plans_configuration" },
+        { "POST", "/api/v1/configuration/withdrawals_wallet_configuration" },
+        { "POST", "/api/v1/configuration/additional_parameters_wallet_configuration" },
+        { "GET", "/api/v1/configuration/get_additional_parameters_wallet_configuration" },
+        { "GET", "/api/v1/configuration/get_points_configuration" },
+        { "POST", "/api/v1/configuration/set_general_configuration" },
+        { "GET", "/api/v1/concept" },
+        { "GET", "/api/v1/concept/get_concept?id=5" },
+        { "POST", "/api/v1/concept" },
+        { "PUT", "/api/v1/concept/5" },
+        { "DELETE", "/api/v1/concept/5" },
+        { "GET", "/api/v1/conceptConfiguration/get_all_concept_configuration?id=5" },
+        { "POST", "/api/v1/conceptConfiguration" },
+        { "PUT", "/api/v1/conceptConfiguration/5" },
+        { "DELETE", "/api/v1/conceptConfiguration/5" },
+        { "POST", "/api/v1/grading" },
+        { "PUT", "/api/v1/grading/5" },
+        { "DELETE", "/api/v1/grading/5" },
+        { "GET", "/api/v1/groups" },
+        { "POST", "/api/v1/groups" },
+        { "PUT", "/api/v1/groups/5" },
+        { "DELETE", "/api/v1/groups/5" },
+        { "GET", "/api/v1/incentives" },
+        { "POST", "/api/v1/incentives" },
+        { "PUT", "/api/v1/incentives/5" },
+        { "DELETE", "/api/v1/incentives/5" },
     };
 
     /// <summary>What affiliates see and change of their own account. The session of the tests is number 9.</summary>
@@ -81,23 +202,87 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
         { "GET", "/api/v1/userAffiliateInfo/get_user_id/{0}" },
         { "GET", "/api/v1/userAffiliateInfo/getPersonalNetwork/{0}" },
         { "GET", "/api/v1/auth/login_movements/{0}" },
+        { "GET", "/api/v1/userAffiliateInfo/getNetworkDetails/{0}" },
+        { "GET", "/api/v1/userAffiliateInfo/url_signup_generate/{0}" },
+        { "GET", "/api/v1/affiliateAddress/getAffiliateAddressByAffiliateId/{0}" },
+        { "GET", "/api/v1/affiliateBtc/get_affiliate_btc_by_affiliate_id/{0}" },
+        { "GET", "/api/v1/ticket/getAllTickets/{0}" },
+        { "GET", "/api/v1/wallet/GetBalanceInformationByAffiliateId/{0}" },
+        { "GET", "/api/v1/walletModel1A/GetBalanceInformationByAffiliateId/{0}" },
+        { "GET", "/api/v1/walletModel1B/GetBalanceInformationByAffiliateId/{0}" },
+        { "GET", "/api/v1/wallet/GetWalletByAffiliateId/{0}" },
+        { "GET", "/api/v1/wallet/getPurchasesMadeInMyNetwork/{0}" },
+        { "GET", "/api/v1/walletRequest/{0}" },
+        { "GET", "/api/v1/userStatistics/{0}" },
+        { "GET", "/api/v1/invoice/GetAllInvoicesByUserId?id={0}" },
+        { "GET", "/api/v1/matrixQualification/has-reached-withdrawal-limit?userId={0}" },
     };
 
-    /// <summary>Profile pictures, identity documents and ticket attachments.</summary>
-    public static TheoryData<string, string> UploadRoutes => new()
+    /// <summary>
+    /// What any logged in affiliate uses. Where the request names an account, the service checks it:
+    /// see <see cref="OwnAccountRequestTests"/>.
+    /// </summary>
+    public static TheoryData<string, string> UserRoutes => new()
     {
+        // Paying and withdrawing.
+        { "POST", "/api/v1/wallet/payWithMyBalance" },
+        { "POST", "/api/v1/wallet/payWithMyBalanceForOthers" },
+        { "POST", "/api/v1/wallet/payWithMyBalanceModel2" },
+        { "POST", "/api/v1/wallet/payMembershipWithMyBalance" },
+        { "POST", "/api/v1/wallet/payWithMyBalanceCourses" },
+        { "POST", "/api/v1/wallet/transferBalance" },
+        { "POST", "/api/v1/wallet/transferBalanceForNewAffiliates" },
+        { "POST", "/api/v1/walletModel1A/payWithMyBalance1A" },
+        { "POST", "/api/v1/walletModel1A/payWithMyServiceBalance" },
+        { "POST", "/api/v1/walletModel1B/payWithMyBalance1B" },
+        { "POST", "/api/v1/walletModel1B/payWithMyServiceBalance" },
+        { "POST", "/api/v1/walletRequest" },
+        { "POST", "/api/v1/walletRequest/createWalletRequestRevert" },
+        { "POST", "/api/v1/matrixQualification/process_direct_payment_matrix_activation_async" },
+        { "POST", "/api/v1/paymentTransaction" },
+        { "POST", "/api/v1/coinPay/createTransaction" },
+        { "POST", "/api/v1/coinPay/createChannel" },
+        { "GET", "/api/v1/coinPay/getNetworksByIdCurrency?idCurrency=5" },
+        { "GET", "/api/v1/coinPay/getTransactionByReference?reference=x" },
+        { "POST", "/api/v1/conPayments/createPayment" },
+        { "GET", "/api/v1/conPayments/getTransactionInfo?idTransaction=x&fullInfo=true" },
+        { "POST", "/api/v1/pagadito/create_transaction" },
+        { "GET", "/api/v1/invoice/create_invoice?invoiceId=5" },
+        { "GET", "/api/v1/invoice/create_invoice_by_reference?reference=x" },
+        // Their account.
+        { "POST", "/api/v1/affiliateAddress" },
+        { "POST", "/api/v1/affiliateBtc" },
+        { "PUT", "/api/v1/affiliateBtc" },
+        { "POST", "/api/v1/userAffiliateInfo/validationCode" },
+        { "POST", "/api/v1/ticket" },
+        { "GET", "/api/v1/ticketCategories/get_all" },
+        // What their screens show.
+        { "POST", "/api/v1/matrix/get_matrix_tree" },
+        { "GET", "/api/v1/matrix/uni_level?id=5" },
+        { "GET", "/api/v1/leaderBoard/model4/getTree?id=5" },
+        { "GET", "/api/v1/leaderBoard/model5/getTree?id=5" },
+        { "GET", "/api/v1/leaderBoard/model6/getTree?id=5" },
+        { "GET", "/api/v1/userAffiliateInfo/getTotalAffiliatesByCountries" },
+        { "GET", "/api/v1/userAffiliateInfo/getTotalActiveMembers" },
+        { "GET", "/api/v1/configuration/get_general_configuration" },
+        { "GET", "/api/v1/configuration/get_withdrawals_wallet_configuration" },
+        { "GET", "/api/v1/matrixConfiguration/get_all_matrix_configurations" },
+        { "GET", "/api/v1/matrixConfiguration/get_matrix_configuration?matrixType=1" },
+        { "GET", "/api/v1/grading" },
+        { "GET", "/api/v1/grading/get_grading?id=5" },
+        // Profile pictures, identity documents and ticket attachments.
         { "POST", "/api/v1/account-storage/upload" },
     };
 
     [Theory]
     [MemberData(nameof(AdminRoutes))]
-    [MemberData(nameof(UploadRoutes))]
+    [MemberData(nameof(UserRoutes))]
     public async Task ProtectedRoute_WithoutSession_IsRejected(string method, string path)
         => await AssertRejectedAsync(CreateRequest(method, path), HttpStatusCode.Unauthorized);
 
     [Theory]
     [MemberData(nameof(AdminRoutes))]
-    [MemberData(nameof(UploadRoutes))]
+    [MemberData(nameof(UserRoutes))]
     public async Task ProtectedRoute_WithAdministratorSession_KeepsWorking(string method, string path)
         => await AssertReachedAsync(CreateRequest(method, path, SessionTokens.Admin()));
 
@@ -108,8 +293,8 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
             CreateRequest(method, path, SessionTokens.Affiliate()), HttpStatusCode.Forbidden);
 
     [Theory]
-    [MemberData(nameof(UploadRoutes))]
-    public async Task Upload_WithAffiliateSession_KeepsWorking(string method, string path)
+    [MemberData(nameof(UserRoutes))]
+    public async Task UserRoute_WithAffiliateSession_KeepsWorking(string method, string path)
         => await AssertReachedAsync(CreateRequest(method, path, SessionTokens.Affiliate()));
 
     [Theory]
@@ -140,6 +325,18 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
     [InlineData("/api/v1.0/userAffiliateInfo/get_user_id/10")]
     [InlineData("/api/v1/auth/../userAffiliateInfo/get_user_id/10")]
     [InlineData("/api/v1/auth/%252e%252e/userAffiliateInfo/get_user_id/10")]
+    [InlineData("/api/v1/invoice/GetAllInvoicesByUserId")]
+    [InlineData("/api/v1/invoice/GetAllInvoicesByUserId?id=")]
+    [InlineData("/api/v1/invoice/GetAllInvoicesByUserId?id=9&id=10")]
+    [InlineData("/api/v1/invoice/GetAllInvoicesByUserId?id=10&id=9")]
+    [InlineData("/api/v1/invoice/GetAllInvoicesByUserId?id=9&ID=10")]
+    [InlineData("/api/v1/invoice/GetAllInvoicesByUserId?ID=10")]
+    [InlineData("/api/v1/invoice/GetAllInvoicesByUserId?%69d=10")]
+    [InlineData("/api/v1/invoice/GetAllInvoicesByUserId?id=%31%30")]
+    [InlineData("/api/v1/invoice/GetAllInvoicesByUserId?id=%2010")]
+    [InlineData("/api/v1/invoice/GetAllInvoicesByUserId?userId=9&id=10")]
+    [InlineData("/api/v1/invoice/GetAllInvoicesByUserId/?id=10")]
+    [InlineData("/api/v1/matrixQualification/has-reached-withdrawal-limit?id=9&userId=10")]
     public async Task DisguisedAccount_IsStillTheAccountOfSomeoneElse(string target)
     {
         foreach (var session in new[] { null, SessionTokens.Affiliate() })
@@ -225,16 +422,9 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
     [InlineData("POST", "/api/v1/Pagadito/webhook", "Pagadito.HandleWebhook")]
     [InlineData("POST", "/api/v1/MatrixQualification/coinpayments_matrix_activation_confirmation",
         "MatrixQualification.CoinPaymentsMatrixActivationConfirmation")]
-    // What affiliates use every day.
+    // Before having a session: signing up, logging in, confirming the email and recovering the password.
     [InlineData("POST", "/api/v1/auth/login", "Auth.UserAuthentication")]
     [InlineData("POST", "/api/v1/userAffiliateInfo", "UserAffiliateInfo.CreateAffiliate")]
-    [InlineData("POST", "/api/v1/wallet/payWithMyBalance", "Wallet.PayWithMyBalance")]
-    [InlineData("POST", "/api/v1/walletRequest", "WalletRequest.Create")]
-    [InlineData("POST", "/api/v1/coinpay/createTransaction", "CoinPay.CreateTransaction")]
-    [InlineData("POST", "/api/v1/conPayments/createPayment", "CoinPayments.CreatePayment")]
-    // Same path as a protected route, different verb.
-    [InlineData("GET", "/api/v1/wallet/5", "Wallet.GetWalletById")]
-    // Before having a session: signing up, logging in, confirming the email and recovering the password.
     [InlineData("POST", "/api/v1/auth/google", "Auth.GoogleAuthentication")]
     [InlineData("GET", "/api/v1/auth/countries", "Auth.GetCountries")]
     [InlineData("GET", "/api/v1/userAffiliateInfo/get_user_username/maria", "UserAffiliateInfo.GetAffiliateByUserName")]
@@ -245,10 +435,11 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
         "UserAffiliateInfo.GetAffiliateByVerificationCode")]
     [InlineData("POST", "/api/v1/userAffiliateInfo/resetPassword", "UserAffiliateInfo.ResetPassword")]
     [InlineData("POST", "/api/v1/userAffiliateInfo/contact_us", "UserAffiliateInfo.ContactUs")]
-    [InlineData("GET", "/api/v1/userAffiliateInfo/getTotalAffiliatesByCountries",
-        "UserAffiliateInfo.GetTotalAffiliatesByCountries")]
-    [InlineData("GET", "/api/v1/role/get_all", "Role.GetRoles")]
-    [InlineData("GET", "/api/v1/privilege/get_all", "Privilege.GetAllPrivileges")]
+    // What the public pages show: the brand, the maintenance notice and the products.
+    [InlineData("GET", "/api/v1/brandConfiguration/public/current?host=x", "BrandConfiguration.GetPublicCurrent")]
+    [InlineData("GET", "/api/v1/configuration/is_under_maintenance", "Configuration.IsUnderMaintenance")]
+    [InlineData("GET", "/api/v1/product/by-brand", "Product.GetProductsByBrand")]
+    [InlineData("GET", "/api/v1/product/get_all_recycoin", "Product.GetAllRecyCoin")]
     public async Task OtherRoute_KeepsWorkingWithoutSession(string method, string path, string action)
     {
         using var request = CreateRequest(method, path);
@@ -258,6 +449,110 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
         using var response = await gateway.Client.SendAsync(request);
 
         Assert.Equal(GatewayFixture.ReachedPrefix + action, await response.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>
+    /// Fails when someone adds an action and forgets who may call it: it has to join
+    /// SessionProtection, carry [Authorize], or be listed here as open to everyone.
+    /// </summary>
+    [Fact]
+    public async Task EveryAction_NeedsASession_UnlessItIsKnownToBeOpen()
+    {
+        string[] open =
+        [
+            // Callbacks of the payment providers.
+            "CoinPay.Webhook", "CoinPayments.CoinPaymentsIpn", "Pagadito.HandleWebhook",
+            "MatrixQualification.CoinPaymentsMatrixActivationConfirmation",
+            // Before logging in.
+            "Auth.UserAuthentication", "Auth.GoogleAuthentication", "Auth.GetCountries",
+            "UserAffiliateInfo.CreateAffiliate", "UserAffiliateInfo.GetAffiliateByUserName",
+            "UserAffiliateInfo.EmailConfirmation", "UserAffiliateInfo.SendEmailToChangePasswordByEmail",
+            "UserAffiliateInfo.GetAffiliateByVerificationCode", "UserAffiliateInfo.ResetPassword",
+            "UserAffiliateInfo.ContactUs", "BrandConfiguration.GetPublicCurrent", "Configuration.IsUnderMaintenance",
+            // The catalog, which the public pages show.
+            "Product.GetProductsByBrand", "Product.GetAllEcoPools", "Product.GetProductsByIds", "Product.GetProductById",
+            "Product.GetAllMembership", "Product.GetAllRecurring", "Product.GetAllServices",
+            "Product.GetAllFundingAccounts", "Product.GetAllTradingAcademy", "Product.GetAllSavingsPlans",
+            "Product.GetAllSavingsPlansOneB", "Product.GetAllAlternativeHealth",
+            "Product.GetAllAlternativeHealthForEurope", "Product.GetAllRecyCoin", "Product.GetAllWithPaymentGroup",
+        ];
+
+        var reached = new SortedSet<string>();
+        foreach (var (method, path) in gateway.UnauthorizedActions())
+        {
+            using var request = CreateRequest(method, path);
+            if (path.EndsWith("IPN") || path.EndsWith("activation_confirmation"))
+                request.Content = new FormUrlEncodedContent([]);
+            using var response = await gateway.Client.SendAsync(request);
+            var body = await response.Content.ReadAsStringAsync();
+            if (body.StartsWith(GatewayFixture.ReachedPrefix)) reached.Add(body[GatewayFixture.ReachedPrefix.Length..]);
+        }
+
+        Assert.Equal(open.Order(StringComparer.Ordinal), reached.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>The services compare this account with the one the request names.</summary>
+    [Fact]
+    public async Task Service_LearnsTheAccountFromTheSessionAndNeverFromTheCaller()
+    {
+        Assert.Equal("9", await SeenAccountAsync("POST", "/api/v1/wallet/payWithMyBalance", SessionTokens.Affiliate()));
+        // The administration works on every account.
+        Assert.Equal("", await SeenAccountAsync("POST", "/api/v1/wallet/payWithMyBalance", SessionTokens.Admin()));
+        Assert.Equal("", await SeenAccountAsync("POST", "/api/v1/auth/login", null));
+    }
+
+    /// <summary>The administrative credits record this user, so only the session can say who it is.</summary>
+    [Fact]
+    public async Task Service_LearnsThePanelUserFromTheSessionAndNeverFromTheCaller()
+    {
+        foreach (var (method, path, session, panelUser) in new[]
+                 {
+                     ("POST", "/api/v1/wallet/createCreditAdmin", SessionTokens.Admin(), "1"),
+                     ("POST", "/api/v1/wallet/payWithMyBalance", SessionTokens.Affiliate(), ""),
+                     ("POST", "/api/v1/auth/login", null, ""),
+                 })
+        {
+            using var request = CreateRequest(method, path, session);
+            request.Headers.Add("X-Session-Panel-User", "99");
+            using var response = await gateway.Client.SendAsync(request);
+
+            Assert.StartsWith(GatewayFixture.ReachedPrefix, await response.Content.ReadAsStringAsync());
+            Assert.Equal(panelUser, string.Concat(response.Headers.GetValues(GatewayFixture.SeenPanelUserHeader)));
+        }
+    }
+
+    private async Task<string> SeenAccountAsync(string method, string path, string? session)
+    {
+        using var request = CreateRequest(method, path, session);
+        request.Headers.Add("X-Session-Account", "10");
+        request.Headers.Add("X-Session-Account-Observed", "10");
+        using var response = await gateway.Client.SendAsync(request);
+
+        Assert.StartsWith(GatewayFixture.ReachedPrefix, await response.Content.ReadAsStringAsync());
+        Assert.Equal("", string.Concat(response.Headers.GetValues(GatewayFixture.ObservedAccountHeader)));
+        return string.Concat(response.Headers.GetValues(GatewayFixture.SeenAccountHeader));
+    }
+
+    /// <summary>A browser cannot add headers to a WebSocket, so only there the session comes in the address.</summary>
+    [Fact]
+    public async Task TicketChat_NeedsASession()
+    {
+        await AssertRejectedAsync(CreateRequest("GET", "/hubs/tickets"), HttpStatusCode.Unauthorized);
+        await AssertRejectedAsync(CreateRequest("GET", "/hubs/tickets?access_token=x"), HttpStatusCode.Unauthorized);
+        await AssertRejectedAsync(CreateRequest("POST", "/hubs/tickets/negotiate"), HttpStatusCode.Unauthorized);
+        await AssertRejectedAsync(
+            CreateRequest("POST", "/api/v1/wallet/createCreditAdmin?access_token=" + SessionTokens.Admin()),
+            HttpStatusCode.Unauthorized);
+
+        foreach (var (session, account) in new[] { (SessionTokens.Affiliate(), "9"), (SessionTokens.Admin(), "") })
+        {
+            using var response = await gateway.Client.GetAsync($"/hubs/tickets?x=1&access_token={session}");
+
+            // The address goes on without the token: it would end up in the logs.
+            Assert.Equal(GatewayFixture.ReachedPrefix + "?x=1", await response.Content.ReadAsStringAsync());
+            Assert.Equal(account, string.Concat(response.Headers.GetValues(GatewayFixture.SeenAccountHeader)));
+            Assert.Equal("1", string.Concat(response.Headers.GetValues(GatewayFixture.SeenBrandHeader)));
+        }
     }
 
     [Theory]
@@ -354,7 +649,7 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
     internal static HttpRequestMessage CreateRequest(string method, string path, string? sessionToken = null)
     {
         var request = new HttpRequestMessage(new HttpMethod(method), path);
-        if (path.Contains("storage"))
+        if (path.Contains("storage/"))
         {
             request.Content = new MultipartFormDataContent { { new ByteArrayContent([1]), "file", "x.png" } };
         }

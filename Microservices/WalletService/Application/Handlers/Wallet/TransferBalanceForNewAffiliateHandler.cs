@@ -2,7 +2,6 @@ using AutoMapper;
 using Ecosystem.Domain.Core.Caching;
 using Ecosystem.WalletService.Application.Adapters;
 using Ecosystem.WalletService.Application.Commands.Wallet;
-using Ecosystem.WalletService.Application.Queries.Wallet;
 using Ecosystem.WalletService.Domain.Constants;
 using Ecosystem.WalletService.Domain.Enums;
 using Ecosystem.WalletService.Domain.Interfaces;
@@ -11,6 +10,7 @@ using WalletRequestModel = Ecosystem.WalletService.Domain.Requests.WalletRequest
 using Ecosystem.WalletService.Domain.Requests.WalletTransactionRequest;
 using Ecosystem.Domain.Core.MultiTenancy;
 using Ecosystem.WalletService.Application.Extensions;
+using Ecosystem.WalletService.Domain.Services;
 using MediatR;
 
 namespace Ecosystem.WalletService.Application.Handlers.Wallet;
@@ -20,6 +20,8 @@ public class TransferBalanceForNewAffiliateHandler : IRequestHandler<TransferBal
     private readonly IWalletRepository _walletRepository;
     private readonly IAccountServiceAdapter _accountServiceAdapter;
     private readonly IMediator _mediator;
+    private readonly IBalanceValidationService _balanceValidator;
+    private readonly IOperationLock _operationLock;
     private readonly ICacheService _cacheService;
     private readonly ITenantContext _tenantContext;
     private readonly IMapper _mapper;
@@ -30,6 +32,8 @@ public class TransferBalanceForNewAffiliateHandler : IRequestHandler<TransferBal
         IAccountServiceAdapter accountServiceAdapter,
         IBalancePaymentStrategy balancePaymentStrategy,
         IMediator mediator,
+        IBalanceValidationService balanceValidator,
+        IOperationLock operationLock,
         ICacheService cacheService,
         ITenantContext tenantContext,
         IMapper mapper,
@@ -38,6 +42,8 @@ public class TransferBalanceForNewAffiliateHandler : IRequestHandler<TransferBal
         _walletRepository = walletRepository;
         _accountServiceAdapter = accountServiceAdapter;
         _mediator = mediator;
+        _balanceValidator = balanceValidator;
+        _operationLock = operationLock;
         _cacheService = cacheService;
         _tenantContext = tenantContext;
         _mapper = mapper;
@@ -66,12 +72,13 @@ public class TransferBalanceForNewAffiliateHandler : IRequestHandler<TransferBal
         if (currentUser is null)
             return false;
 
-        var userBalance = await _mediator.Send(new GetBalanceInformationQuery(request.FromAffiliateId), cancellationToken);
-
         if (!request.IsAuthorizedBy(currentUser))
             return false;
 
-        if (amount > userBalance.AvailableBalance)
+        await using var turn = await _operationLock.AcquireAsync(
+            OperationLockKeys.Balance(request.FromAffiliateId, brandId), cancellationToken);
+
+        if (amount > await _balanceValidator.GetSpendableBalance(request.FromAffiliateId, brandId))
             return false;
 
         if (userInfo.Status != 1)
@@ -143,6 +150,8 @@ public class TransferBalanceForNewAffiliateHandler : IRequestHandler<TransferBal
             }
         };
 
+        // The membership is paid from the other account, which takes a turn of its own.
+        await turn.DisposeAsync();
         return await _mediator.Send(new PayMembershipWithBalanceCommand(membershipRequest), cancellationToken);
     }
 }

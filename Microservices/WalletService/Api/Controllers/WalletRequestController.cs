@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Ecosystem.Infra.IoC.MultiTenancy;
 using Ecosystem.WalletService.Application.Commands.WalletRequest;
 using Ecosystem.WalletService.Application.Queries.WalletRequest;
 using Ecosystem.WalletService.Domain.Requests.WalletRequestRequest;
@@ -30,6 +31,7 @@ public class WalletRequestController : BaseController
     }
 
     [HttpPost]
+    [OwnAccountOnly("request", "AffiliateId")]
     public async Task<IActionResult> CreateAsync([FromBody] WalletRequestRequest request)
     {
         var result = await _mediator.Send(new CreateWalletRequestCommand(request));
@@ -48,6 +50,7 @@ public class WalletRequestController : BaseController
     }
 
     [HttpPost("createWalletRequestRevert")]
+    [OwnAccountOnly("request", "AffiliateId")]
     public async Task<IActionResult> CreateWalletRequestRevert([FromBody] WalletRequestRevertTransaction request)
     {
         var result = await _mediator.Send(new CreateWalletRequestRevertCommand(request));

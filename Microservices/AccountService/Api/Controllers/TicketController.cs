@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using Ecosystem.AccountService.Application.Commands.Ticket;
 using Ecosystem.AccountService.Application.Queries.Ticket;
+using Ecosystem.Infra.IoC.MultiTenancy;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 
@@ -17,6 +18,7 @@ public class TicketController : BaseController
         => _mediator = mediator;
 
     [HttpPost]
+    [OwnAccountOnly("command", "AffiliateId")]
     public async Task<IActionResult> CreateTicketAsync(
         [FromBody] CreateTicketCommand command, CancellationToken ct)
     {

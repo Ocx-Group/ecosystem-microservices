@@ -1,15 +1,22 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using Asp.Versioning;
+using Ecosystem.Domain.Core.MultiTenancy;
+using Ecosystem.Infra.IoC.MultiTenancy;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -28,11 +35,20 @@ public class GatewayFixture : IAsyncLifetime
     /// <summary>Response header with the brand the service was told the session belongs to.</summary>
     public const string SeenBrandHeader = "X-Seen-Session-Brand";
 
+    /// <summary>Response headers with the account the service was told the session belongs to.</summary>
+    public const string SeenAccountHeader = "X-Seen-Session-Account";
+    public const string ObservedAccountHeader = "X-Seen-Session-Account-Observed";
+    public const string SeenPanelUserHeader = "X-Seen-Session-Panel-User";
+
     protected virtual bool EnforcesSession => true;
+
+    /// <summary>When on, the request is read as in production and the filters of each action run too.</summary>
+    protected virtual bool ReadsRequest => false;
 
     private static readonly (string Cluster, string Assembly)[] Services =
     [
         ("account-cluster", "Ecosystem.AccountService.Api"),
+        ("configuration-cluster", "Ecosystem.ConfigurationService.Api"),
         ("inventory-cluster", "Ecosystem.InventoryService.Api"),
         ("notification-cluster", "Ecosystem.NotificationService.Api"),
         ("wallet-cluster", "Ecosystem.WalletService.Api"),
@@ -107,10 +123,14 @@ public class GatewayFixture : IAsyncLifetime
         });
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services
-            .AddControllers(options => options.Filters.Add(new AnswerWithActionName()))
+        var controllers = builder.Services
+            .AddControllers(options => options.Filters.Add(ReadsRequest ? new AnswerAfterReading() : new AnswerWithActionName()))
             .ConfigureApplicationPartManager(parts => parts.ApplicationParts.Clear())
             .AddApplicationPart(api);
+        if (api.GetName().Name == "Ecosystem.AccountService.Api") controllers.AddNewtonsoftJson();
+        builder.Services.AddSingleton<IControllerActivator, WithoutDependencies>();
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddScoped<ISessionAccount, HttpContextSessionAccount>();
         builder.Services.AddApiVersioning(options =>
         {
             options.DefaultApiVersion = new ApiVersion(1, 0);
@@ -119,10 +139,34 @@ public class GatewayFixture : IAsyncLifetime
 
         var service = builder.Build();
         service.MapControllers();
+        service.Map("/hubs/{**path}", context =>
+        {
+            Describe(context);
+            return context.Response.WriteAsync(ReachedPrefix + context.Request.QueryString);
+        });
         await service.StartAsync();
         _services.Add(service);
         return service.Services.GetRequiredService<IServer>()
             .Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+    }
+
+    /// <summary>Method and path, as the gateway publishes it, of every action without [Authorize].</summary>
+    public IEnumerable<(string Method, string Path)> UnauthorizedActions()
+    {
+        foreach (var service in _services)
+        foreach (var endpoint in service.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>())
+        {
+            if (endpoint.Metadata.GetMetadata<ControllerActionDescriptor>() is not { } action
+                || (endpoint.Metadata.GetMetadata<IAuthorizeData>() is not null
+                    && endpoint.Metadata.GetMetadata<IAllowAnonymous>() is null))
+                continue;
+
+            var path = "/" + Regex.Replace(endpoint.RoutePattern.RawText!, @"\{version[^}]*\}", "1");
+            path = Regex.Replace(path, @"\{[^}]*\}", "5");
+            if (action.ControllerName == "Storage")
+                path = path.Replace("/Storage/", service == _services[0] ? "/account-storage/" : "/inventory-storage/");
+            yield return (endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods[0], path);
+        }
     }
 
     private async Task WaitUntilHealthyAsync(Task gateway)
@@ -160,23 +204,57 @@ public class GatewayFixture : IAsyncLifetime
         throw new DirectoryNotFoundException("EcosystemMicroservices.slnx not found.");
     }
 
+    private static void Describe(HttpContext context)
+    {
+        var (seen, sent) = (context.Response.Headers, context.Request.Headers);
+        seen[SeenBrandHeader] = sent["X-Session-Brand"].ToString();
+        seen[SeenAccountHeader] = sent["X-Session-Account"].ToString();
+        seen[ObservedAccountHeader] = sent["X-Session-Account-Observed"].ToString();
+        seen[SeenPanelUserHeader] = sent["X-Session-Panel-User"].ToString();
+    }
+
+    private static ContentResult Answer(FilterContext context)
+    {
+        Describe(context.HttpContext);
+        var action = (ControllerActionDescriptor)context.ActionDescriptor;
+        return new ContentResult { Content = $"{ReachedPrefix}{action.ControllerName}.{action.ActionName}" };
+    }
+
     private sealed class AnswerWithActionName : IAuthorizationFilter
     {
-        public void OnAuthorization(AuthorizationFilterContext context)
-        {
-            var action = (ControllerActionDescriptor)context.ActionDescriptor;
-            context.HttpContext.Response.Headers[SeenBrandHeader] =
-                context.HttpContext.Request.Headers["X-Session-Brand"];
-            context.Result = new ContentResult
-            {
-                Content = $"{ReachedPrefix}{action.ControllerName}.{action.ActionName}",
-            };
-        }
+        public void OnAuthorization(AuthorizationFilterContext context) => context.Result = Answer(context);
+    }
+
+    /// <summary>Takes the place of the action itself, after every other filter.</summary>
+    private sealed class AnswerAfterReading : IActionFilter, IOrderedFilter
+    {
+        public int Order => int.MaxValue;
+        public void OnActionExecuting(ActionExecutingContext context) => context.Result = Answer(context);
+        public void OnActionExecuted(ActionExecutedContext context) { }
+    }
+
+    /// <summary>The actions never run, so their controllers need nothing.</summary>
+    private sealed class WithoutDependencies : IControllerActivator
+    {
+        public object Create(ControllerContext context)
+            => RuntimeHelpers.GetUninitializedObject(context.ActionDescriptor.ControllerTypeInfo);
+        public void Release(ControllerContext context, object controller) { }
     }
 }
 
 /// <summary>The gateway as it runs while the webs are being updated: it reports, but lets through.</summary>
-public sealed class ObservingGatewayFixture : GatewayFixture
+public class ObservingGatewayFixture : GatewayFixture
 {
     protected override bool EnforcesSession => false;
+}
+
+/// <summary>Also reads the requests, to see what the services do with the account they name.</summary>
+public sealed class ReadingGatewayFixture : GatewayFixture
+{
+    protected override bool ReadsRequest => true;
+}
+
+public sealed class ObservingReadingGatewayFixture : ObservingGatewayFixture
+{
+    protected override bool ReadsRequest => true;
 }

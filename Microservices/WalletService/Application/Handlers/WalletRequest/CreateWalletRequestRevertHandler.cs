@@ -22,6 +22,7 @@ public class CreateWalletRequestRevertHandler : IRequestHandler<CreateWalletRequ
     private readonly IInvoiceDetailRepository _invoiceDetailRepository;
     private readonly IWalletRepository _walletRepository;
     private readonly IBalancePaymentStrategy _balancePaymentStrategy;
+    private readonly IOperationLock _operationLock;
     private readonly IAccountServiceAdapter _accountServiceAdapter;
     private readonly IMapper _mapper;
     private readonly ITenantContext _tenantContext;
@@ -33,6 +34,7 @@ public class CreateWalletRequestRevertHandler : IRequestHandler<CreateWalletRequ
         IInvoiceDetailRepository invoiceDetailRepository,
         IWalletRepository walletRepository,
         IBalancePaymentStrategy balancePaymentStrategy,
+        IOperationLock operationLock,
         IAccountServiceAdapter accountServiceAdapter,
         IMapper mapper,
         ITenantContext tenantContext,
@@ -44,6 +46,7 @@ public class CreateWalletRequestRevertHandler : IRequestHandler<CreateWalletRequ
         _invoiceDetailRepository = invoiceDetailRepository;
         _walletRepository = walletRepository;
         _balancePaymentStrategy = balancePaymentStrategy;
+        _operationLock = operationLock;
         _accountServiceAdapter = accountServiceAdapter;
         _mapper = mapper;
         _tenantContext = tenantContext;
@@ -60,8 +63,15 @@ public class CreateWalletRequestRevertHandler : IRequestHandler<CreateWalletRequ
         if (brandConfiguration is null)
             return null;
 
+        await using var turn = await _operationLock.AcquireAsync(
+            OperationLockKeys.Balance(request.AffiliateId, brandId), cancellationToken);
+
         var response = await _invoiceRepository.GetInvoiceById(request.InvoiceId, brandId);
-        var userInfoResponse = await _accountServiceAdapter.GetUserInfo(response!.AffiliateId, brandId);
+        // The money goes back to whoever asks, so the invoice has to be theirs.
+        if (response is null || response.AffiliateId != request.AffiliateId)
+            return null;
+
+        var userInfoResponse = await _accountServiceAdapter.GetUserInfo(response.AffiliateId, brandId);
 
         var amountReverted = response.TotalInvoice * (decimal?)0.90;
         var leftOverBalance = response.TotalInvoice - amountReverted;
@@ -102,7 +112,11 @@ public class CreateWalletRequestRevertHandler : IRequestHandler<CreateWalletRequ
 
         if (walletRequest != null)
         {
-            await DeleteInvoiceAndDetails(request.InvoiceId, brandId);
+            // An invoice that stays can be refunded again: without deleting it there is no refund. The
+            // request is left pending for the administration.
+            if (!await DeleteInvoiceAndDetails(request.InvoiceId, brandId))
+                return null;
+
             await _walletRepository.CreditTransaction(creditRequest);
             await CreateCustomEcoPool(userInfoResponse, leftOverBalance, brandId);
             walletMovement.Status = WalletRequestStatus.approved.ToByte();

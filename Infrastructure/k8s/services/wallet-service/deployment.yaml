@@ -103,6 +103,10 @@ spec:
                 secretKeyRef:
                   name: coinpay-credentials
                   key: initial-token
+            # Every payment a webhook announces is checked with CoinPay before crediting it. "false" goes
+            # back to believing the webhook: only while solving a problem with their API.
+            - name: AppSettings__CoinPay__ConfirmWithProvider
+              value: "true"
             - name: AppSettings__Endpoints__ConPaymentsURL
               value: "https://www.coinpayments.net"
             - name: AppSettings__ConPayments__Key

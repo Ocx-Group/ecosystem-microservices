@@ -7,13 +7,16 @@ namespace Ecosystem.WalletService.Application.Services;
 public class BalanceValidationService : IBalanceValidationService
 {
     private readonly IWalletRepository _walletRepository;
+    private readonly IWalletRequestRepository _walletRequestRepository;
     private readonly ILogger<BalanceValidationService> _logger;
 
     public BalanceValidationService(
         IWalletRepository walletRepository,
+        IWalletRequestRepository walletRequestRepository,
         ILogger<BalanceValidationService> logger)
     {
         _walletRepository = walletRepository;
+        _walletRequestRepository = walletRequestRepository;
         _logger = logger;
     }
 
@@ -22,9 +25,10 @@ public class BalanceValidationService : IBalanceValidationService
         long brandId,
         decimal requiredAmount)
     {
-        var availableBalance = await _walletRepository.GetAvailableBalanceByAffiliateId(affiliateId, brandId);
+        var availableBalance = await GetSpendableBalance(affiliateId, brandId);
 
-        if (requiredAmount > availableBalance)
+        // Charging a negative amount would add money instead of taking it.
+        if (requiredAmount <= 0 || requiredAmount > availableBalance)
         {
             _logger.LogWarning(
                 "Insufficient balance for affiliate {AffiliateId}: required {Required}, available {Available}",
@@ -33,5 +37,15 @@ public class BalanceValidationService : IBalanceValidationService
         }
 
         return BalanceValidationResult.Success(availableBalance);
+    }
+
+    public async Task<decimal> GetSpendableBalance(int affiliateId, long brandId)
+    {
+        var balance = await _walletRepository.GetAvailableBalanceByAffiliateId(affiliateId, brandId);
+        var reverse = await _walletRepository.GetReverseBalanceByAffiliateId(affiliateId, brandId) ?? 0;
+        var requested = await _walletRequestRepository.GetTotalWalletRequestAmountByAffiliateId(affiliateId, brandId);
+
+        // Negative requests were accepted for a while. They must not give anything back.
+        return balance - reverse - Math.Max(requested, 0);
     }
 }

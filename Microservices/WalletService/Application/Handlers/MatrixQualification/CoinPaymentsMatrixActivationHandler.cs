@@ -1,10 +1,10 @@
 using Ecosystem.WalletService.Application.Adapters;
 using Ecosystem.WalletService.Application.Commands.MatrixQualification;
+using Ecosystem.WalletService.Application.Services;
 using Ecosystem.WalletService.Domain.Extensions;
 using Ecosystem.WalletService.Domain.Interfaces;
 using Ecosystem.WalletService.Domain.Requests.MatrixRequest;
 using Ecosystem.WalletService.Domain.Responses;
-using Ecosystem.Domain.Core.MultiTenancy;
 using MediatR;
 using Microsoft.Extensions.Logging;
 
@@ -19,7 +19,7 @@ public class CoinPaymentsMatrixActivationHandler : IRequestHandler<CoinPaymentsM
     private readonly IAccountServiceAdapter _accountServiceAdapter;
     private readonly IConfigurationAdapter _configurationAdapter;
     private readonly IMatrixEarningsRepository _matrixEarningsRepository;
-    private readonly ITenantContext _tenantContext;
+    private readonly ICoinPaymentsNoticeVerifier _verifier;
     private readonly ILogger<CoinPaymentsMatrixActivationHandler> _logger;
 
     public CoinPaymentsMatrixActivationHandler(
@@ -30,7 +30,7 @@ public class CoinPaymentsMatrixActivationHandler : IRequestHandler<CoinPaymentsM
         IAccountServiceAdapter accountServiceAdapter,
         IConfigurationAdapter configurationAdapter,
         IMatrixEarningsRepository matrixEarningsRepository,
-        ITenantContext tenantContext,
+        ICoinPaymentsNoticeVerifier verifier,
         ILogger<CoinPaymentsMatrixActivationHandler> logger)
     {
         _transactionRepository = transactionRepository;
@@ -40,7 +40,7 @@ public class CoinPaymentsMatrixActivationHandler : IRequestHandler<CoinPaymentsM
         _accountServiceAdapter = accountServiceAdapter;
         _configurationAdapter = configurationAdapter;
         _matrixEarningsRepository = matrixEarningsRepository;
-        _tenantContext = tenantContext;
+        _verifier = verifier;
         _logger = logger;
     }
 
@@ -48,35 +48,40 @@ public class CoinPaymentsMatrixActivationHandler : IRequestHandler<CoinPaymentsM
     {
         var ipn = request.Request;
 
-        if (string.IsNullOrEmpty(ipn.ipn_mode) || ipn.ipn_mode.ToLower() != "hmac") return false;
-        if (!request.Headers.TryGetValue("Hmac", out var receivedHmac) || string.IsNullOrEmpty(receivedHmac)) return false;
-        if (string.IsNullOrEmpty(ipn.merchant)) return false;
-        if (ipn.ipn_type != "api") return false;
-        var validCurrencies = new[] { "USDT.TRC20", "USDT.BEP20" };
-        if (!validCurrencies.Contains(ipn.currency1)) return false;
+        if (string.IsNullOrEmpty(ipn.txn_id)) return false;
 
         var transactionResult = await _transactionRepository.GetTransactionByTxnId(ipn.txn_id);
         if (transactionResult is null) return false;
         if (transactionResult.Status == 100) return false;
 
-        transactionResult.Status = ipn.status;
-        transactionResult.AmountReceived = ipn.received_amount;
+        var notice = await _verifier.VerifyAsync(ipn, request.Headers, request.RawBody);
+        if (notice is null)
+        {
+            _logger.LogWarning("Rejected matrix activation notice for txn {TxnId}", ipn.txn_id);
+            return false;
+        }
+
+        transactionResult.Status = notice.Status;
+        transactionResult.AmountReceived = notice.AmountReceived;
         var matrixType = CommonExtensions.ExtractProductIdFromJson_JArray(transactionResult.Products);
 
-        if (ipn.status == -1)
+        if (notice.Status == -1)
         {
             transactionResult.Acredited = false;
             await _transactionRepository.UpdateTransactionAsync(transactionResult);
             return false;
         }
 
-        if (!transactionResult.Acredited && ipn.status == 100)
+        if (!transactionResult.Acredited && notice.Status == 100)
         {
             try
             {
-                var brandId = _tenantContext.TenantId;
+                if (!await _transactionRepository.TryMarkAsCredited(transactionResult.Id)) return true;
+
+                // The notice carries no brand of its own: it is the one of the purchase.
+                var brandId = transactionResult.BrandId;
                 var activationResult = await ProcessCoinPaymentsMatrixActivationAsync(
-                    transactionResult.AffiliateId, matrixType, brandId);
+                    transactionResult.AffiliateId, matrixType, transactionResult.Amount, brandId);
 
                 transactionResult.Acredited = activationResult;
                 if (activationResult)
@@ -95,10 +100,20 @@ public class CoinPaymentsMatrixActivationHandler : IRequestHandler<CoinPaymentsM
         return true;
     }
 
-    private async Task<bool> ProcessCoinPaymentsMatrixActivationAsync(int userId, int matrixType, long brandId)
+    private async Task<bool> ProcessCoinPaymentsMatrixActivationAsync(
+        int userId, int matrixType, decimal amount, long brandId)
     {
         var matrixConfig = await _configurationAdapter.GetMatrixConfiguration(brandId, matrixType);
         if (matrixConfig is null) return false;
+
+        // The buyer's page wrote the amount of the purchase.
+        if (amount < matrixConfig.FeeAmount)
+        {
+            _logger.LogWarning(
+                "Matrix {MatrixType} costs {Fee} and affiliate {AffiliateId} paid {Amount}",
+                matrixType, matrixConfig.FeeAmount, userId, amount);
+            return false;
+        }
 
         var isActive = await _accountServiceAdapter.IsActiveInMatrix(
             new MatrixRequest { UserId = userId, MatrixType = matrixType }, brandId);

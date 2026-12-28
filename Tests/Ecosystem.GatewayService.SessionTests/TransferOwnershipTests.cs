@@ -11,6 +11,7 @@ using Ecosystem.WalletService.Application.Handlers.Wallet;
 using Ecosystem.WalletService.Domain.Interfaces;
 using Ecosystem.WalletService.Domain.Requests.TransferBalanceRequest;
 using Ecosystem.WalletService.Domain.Responses;
+using Ecosystem.WalletService.Domain.Services;
 using MediatR;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -23,6 +24,7 @@ public sealed class TransferOwnershipTests
     private const string Code = "123456";
     private int _transfers;
     private string? _pendingCode = Code;
+    private decimal _balance = 1000;
 
     [Fact]
     public async Task Owner_KeepsTransferring()
@@ -80,6 +82,18 @@ public sealed class TransferOwnershipTests
         Assert.Equal(0, _transfers);
     }
 
+    [Fact]
+    public async Task MoreThanTheBalance_MovesNothing()
+    {
+        // The transfer to a new affiliate is always of 10: the price of the membership.
+        _balance = 9;
+
+        await TransferAsync(Request());
+        await TransferToNewAffiliateAsync(Request());
+
+        Assert.Equal(0, _transfers);
+    }
+
     private static TransferBalanceRequest Request() => new()
     {
         FromAffiliateId = 9, FromUserName = "maria", ToUserName = "pedro", Amount = 50, SecurityCode = Code,
@@ -87,7 +101,8 @@ public sealed class TransferOwnershipTests
 
     private Task TransferAsync(TransferBalanceRequest request)
         => new TransferBalanceHandler(
-                Fake<IWalletRepository>(), Fake<IAccountServiceAdapter>(), Fake<IMediator>(), Fake<ICacheService>(),
+                Fake<IWalletRepository>(), Fake<IAccountServiceAdapter>(), Fake<IBalanceValidationService>(),
+                new InMemoryOperationLock(), Fake<ICacheService>(),
                 Fake<ITenantContext>(), Fake<IMapper>(), Fake<IConfigurationAdapter>(),
                 NullLogger<TransferBalanceHandler>.Instance)
             .Handle(new TransferBalanceCommand(Encrypt(request)), CancellationToken.None);
@@ -95,7 +110,7 @@ public sealed class TransferOwnershipTests
     private Task TransferToNewAffiliateAsync(TransferBalanceRequest request)
         => new TransferBalanceForNewAffiliateHandler(
                 Fake<IWalletRepository>(), Fake<IAccountServiceAdapter>(), null!, Fake<IMediator>(),
-                Fake<ICacheService>(), Fake<ITenantContext>(), Fake<IMapper>(), Fake<IConfigurationAdapter>())
+                Fake<IBalanceValidationService>(), new InMemoryOperationLock(), Fake<ICacheService>(), Fake<ITenantContext>(), Fake<IMapper>(), Fake<IConfigurationAdapter>())
             .Handle(new TransferBalanceForNewAffiliateCommand(request), CancellationToken.None);
 
     private T Fake<T>() where T : class
@@ -113,11 +128,12 @@ public sealed class TransferOwnershipTests
                 : new UserInfoResponse { Id = 10, UserName = "pedro", Status = 1 }),
         nameof(IWalletRepository.CreateTransferBalance) => Task.FromResult(++_transfers > 0),
         nameof(IWalletRepository.IsActivePoolGreaterThanOrEqualTo25) => Task.FromResult(true),
+        nameof(IBalanceValidationService.GetSpendableBalance) => Task.FromResult(_balance),
         _ => Default(method.ReturnType),
     };
 
     /// <summary>An empty answer of the expected type, with a balance of 1000 where there is one.</summary>
-    private static object? Default(Type type)
+    internal static object? Default(Type type)
     {
         if (type == typeof(Task)) return Task.CompletedTask;
         if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Task<>))

@@ -5,6 +5,7 @@ using Ecosystem.WalletService.Domain.Enums;
 using Ecosystem.WalletService.Domain.Interfaces;
 using Ecosystem.WalletService.Domain.Requests.MatrixRequest;
 using Ecosystem.Domain.Core.MultiTenancy;
+using Ecosystem.WalletService.Domain.Services;
 using MediatR;
 using Microsoft.Extensions.Logging;
 
@@ -15,7 +16,8 @@ public class ProcessDirectPaymentMatrixHandler : IRequestHandler<ProcessDirectPa
     private readonly IMatrixQualificationRepository _matrixQualificationRepository;
     private readonly IMatrixEarningsRepository _matrixEarningsRepository;
     private readonly IWalletRepository _walletRepository;
-    private readonly IWalletRequestRepository _walletRequestRepository;
+    private readonly IBalanceValidationService _balanceValidator;
+    private readonly IOperationLock _operationLock;
     private readonly IAccountServiceAdapter _accountServiceAdapter;
     private readonly IConfigurationAdapter _configurationAdapter;
     private readonly ITenantContext _tenantContext;
@@ -25,7 +27,8 @@ public class ProcessDirectPaymentMatrixHandler : IRequestHandler<ProcessDirectPa
         IMatrixQualificationRepository matrixQualificationRepository,
         IMatrixEarningsRepository matrixEarningsRepository,
         IWalletRepository walletRepository,
-        IWalletRequestRepository walletRequestRepository,
+        IBalanceValidationService balanceValidator,
+        IOperationLock operationLock,
         IAccountServiceAdapter accountServiceAdapter,
         IConfigurationAdapter configurationAdapter,
         ITenantContext tenantContext,
@@ -34,7 +37,8 @@ public class ProcessDirectPaymentMatrixHandler : IRequestHandler<ProcessDirectPa
         _matrixQualificationRepository = matrixQualificationRepository;
         _matrixEarningsRepository = matrixEarningsRepository;
         _walletRepository = walletRepository;
-        _walletRequestRepository = walletRequestRepository;
+        _balanceValidator = balanceValidator;
+        _operationLock = operationLock;
         _accountServiceAdapter = accountServiceAdapter;
         _configurationAdapter = configurationAdapter;
         _tenantContext = tenantContext;
@@ -57,9 +61,10 @@ public class ProcessDirectPaymentMatrixHandler : IRequestHandler<ProcessDirectPa
                 cancellationToken)
                 ?? throw new InvalidDataException("Error retrieving brand configuration");
 
-            var availableBalance = await _walletRepository.GetAvailableBalanceByAffiliateId(request.UserId, brandId);
-            var pendingAmount = await _walletRequestRepository.GetTotalWalletRequestAmountByAffiliateId(request.UserId, brandId);
-            availableBalance -= pendingAmount;
+            await using var turn = await _operationLock.AcquireAsync(
+                OperationLockKeys.Balance(request.UserId, brandId), cancellationToken);
+
+            var availableBalance = await _balanceValidator.GetSpendableBalance(request.UserId, brandId);
             if (availableBalance < matrixConfig.FeeAmount) return false;
 
             var adminBase = Math.Round(matrixConfig.FeeAmount * 0.30m, 2);

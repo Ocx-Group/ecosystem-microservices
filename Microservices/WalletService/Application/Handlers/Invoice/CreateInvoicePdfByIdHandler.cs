@@ -13,6 +13,7 @@ public class CreateInvoicePdfByIdHandler : IRequestHandler<CreateInvoicePdfByIdQ
     private readonly IAccountServiceAdapter _accountServiceAdapter;
     private readonly IPdfService _pdfService;
     private readonly ITenantContext _tenantContext;
+    private readonly ISessionAccount _sessionAccount;
     private readonly ILogger<CreateInvoicePdfByIdHandler> _logger;
 
     public CreateInvoicePdfByIdHandler(
@@ -20,12 +21,14 @@ public class CreateInvoicePdfByIdHandler : IRequestHandler<CreateInvoicePdfByIdQ
         IAccountServiceAdapter accountServiceAdapter,
         IPdfService pdfService,
         ITenantContext tenantContext,
+        ISessionAccount sessionAccount,
         ILogger<CreateInvoicePdfByIdHandler> logger)
     {
         _invoiceRepository = invoiceRepository;
         _accountServiceAdapter = accountServiceAdapter;
         _pdfService = pdfService;
         _tenantContext = tenantContext;
+        _sessionAccount = sessionAccount;
         _logger = logger;
     }
 
@@ -34,7 +37,7 @@ public class CreateInvoicePdfByIdHandler : IRequestHandler<CreateInvoicePdfByIdQ
         var brandId = _tenantContext.TenantId;
         var invoice = await _invoiceRepository.GetInvoiceById(request.InvoiceId, brandId);
 
-        if (invoice is null)
+        if (invoice is null || !_sessionAccount.CanUse(invoice.AffiliateId))
             return Array.Empty<byte>();
 
         var user = await _accountServiceAdapter.GetUserInfo(invoice.AffiliateId, brandId);

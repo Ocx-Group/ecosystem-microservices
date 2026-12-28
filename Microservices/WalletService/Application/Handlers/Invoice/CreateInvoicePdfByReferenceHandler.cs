@@ -14,6 +14,7 @@ public class CreateInvoicePdfByReferenceHandler : IRequestHandler<CreateInvoiceP
     private readonly IAccountServiceAdapter _accountServiceAdapter;
     private readonly IPdfService _pdfService;
     private readonly ITenantContext _tenantContext;
+    private readonly ISessionAccount _sessionAccount;
     private readonly ILogger<CreateInvoicePdfByReferenceHandler> _logger;
 
     public CreateInvoicePdfByReferenceHandler(
@@ -21,12 +22,14 @@ public class CreateInvoicePdfByReferenceHandler : IRequestHandler<CreateInvoiceP
         IAccountServiceAdapter accountServiceAdapter,
         IPdfService pdfService,
         ITenantContext tenantContext,
+        ISessionAccount sessionAccount,
         ILogger<CreateInvoicePdfByReferenceHandler> logger)
     {
         _invoiceRepository = invoiceRepository;
         _accountServiceAdapter = accountServiceAdapter;
         _pdfService = pdfService;
         _tenantContext = tenantContext;
+        _sessionAccount = sessionAccount;
         _logger = logger;
     }
 
@@ -36,6 +39,11 @@ public class CreateInvoicePdfByReferenceHandler : IRequestHandler<CreateInvoiceP
         var invoice = await _invoiceRepository.GetInvoiceByReceiptNumber(request.Reference, brandId);
 
         if (invoice is null)
+            return null;
+
+        // Whoever buys for someone else through Pagadito comes back with this reference, which cannot be
+        // guessed. The ones of other providers can.
+        if (!Guid.TryParse(request.Reference, out _) && !_sessionAccount.CanUse(invoice.AffiliateId))
             return null;
 
         var user = await _accountServiceAdapter.GetUserInfo(invoice.AffiliateId, brandId);

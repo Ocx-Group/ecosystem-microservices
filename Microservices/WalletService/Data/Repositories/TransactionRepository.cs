@@ -72,4 +72,9 @@ public class TransactionRepository : BaseRepository, ITransactionRepository
 
     public Task<Transaction?> GetTransactionByReference(string reference)
         => Context.Transactions.FirstOrDefaultAsync(e => e.Reference == reference);
+
+    public async Task<bool> TryMarkAsCredited(long id)
+        => await Context.Transactions
+            .Where(e => e.Id == id && !e.Acredited)
+            .ExecuteUpdateAsync(row => row.SetProperty(e => e.Acredited, true)) == 1;
 }

@@ -64,6 +64,21 @@ public class CoinPayAdapter : CoinPayBaseAdapter, ICoinPayAdapter
         return Deserialize<GetTransactionByIdResponse>(response, nameof(GetTransactionById));
     }
 
+    public async Task<CoinPayPayment?> GetPayment(int transactionId)
+    {
+        var response = await Get(string.Format(CoinPayRoutes.GetTransactionRoute, transactionId));
+        var payment = response.IsSuccessful && !string.IsNullOrWhiteSpace(response.Content)
+            ? CoinPayPayment.Parse(response.Content)
+            : null;
+
+        if (payment is null)
+            _logger.LogError(
+                "CoinPay did not confirm transaction {IdTransaction} (HTTP {StatusCode}): {Content}",
+                transactionId, response.StatusCode, response.Content);
+
+        return payment;
+    }
+
     public async Task<SendFundsResponse?> SendFunds(SendFundRequest request)
     {
         var response = await Post(CoinPayRoutes.SendFundsRoute, request);

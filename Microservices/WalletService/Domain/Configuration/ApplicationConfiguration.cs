@@ -79,9 +79,9 @@ public class ConPayments
     public string? DebugEmail { get; set; }
 
     /// <summary>
-    /// Enforces HMAC verification of incoming IPNs. Off by default: the old service read the
-    /// header without ever validating it, so the configured IpnSecret has never been exercised
-    /// against real traffic and a wrong value would reject every legitimate payment.
+    /// Accepts only the IPNs with a valid HMAC. Off by default: the configured IpnSecret has never
+    /// been exercised against real traffic. While it is off, an IPN whose signature does not match is
+    /// checked with CoinPayments, so a wrong secret does not stop the legitimate payments.
     /// </summary>
     public bool RequireIpnSignature { get; set; }
 }
@@ -103,6 +103,12 @@ public class CoinPay
     /// otherwise every legitimate notification would be rejected.
     /// </summary>
     public bool RequireWebhookSignature { get; set; }
+
+    /// <summary>
+    /// Asks CoinPay about every payment a webhook announces, and credits with that answer instead of
+    /// with the webhook. Turning it off means that anybody who writes a webhook gets the purchase.
+    /// </summary>
+    public bool ConfirmWithProvider { get; set; } = true;
 
     /// <summary>Header carrying the HMAC-SHA512 signature of an incoming webhook.</summary>
     public string SignatureHeader { get; set; } = "X-Signature";

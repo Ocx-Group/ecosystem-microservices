@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text;
 using Asp.Versioning;
 using Ecosystem.AccountService.Api.Controllers;
+using Ecosystem.AccountService.Api.Hubs;
 using Ecosystem.AccountService.Api.Mappings;
 using Ecosystem.AccountService.Application.Adapters;
 using Ecosystem.AccountService.Application.Services;
@@ -12,7 +13,6 @@ using Ecosystem.AccountService.Domain.Models;
 using Ecosystem.AccountService.Infra.IoC;
 using Ecosystem.Domain.Core.Bus;
 using Ecosystem.Domain.Core.Events;
-using Ecosystem.Domain.Core.MultiTenancy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -45,6 +45,8 @@ public sealed class AccountApi : IAsyncLifetime
     public List<AffiliatesBtc> WithdrawalAddresses { get; } = [];
     public Table<UsersAffiliate> Affiliates { get; } = new();
     public Table<User> Users { get; } = new();
+    public List<Ticket> Tickets { get; } = [];
+    public List<TicketMessage> TicketMessages { get; } = [];
 
     public UsersAffiliate Maria => Affiliates.Rows.Single(row => row.Id == 9);
 
@@ -78,6 +80,7 @@ public sealed class AccountApi : IAsyncLifetime
             options.DefaultApiVersion = new ApiVersion(1, 0);
             options.AssumeDefaultVersionWhenUnspecified = true;
         }).AddMvc();
+        builder.Services.AddSignalR(options => options.EnableDetailedErrors = true);
         builder.Services.AddAccountServiceDependencies(
             builder.Configuration, "rabbitmq://127.0.0.1", "none", "none", typeof(GrpcMappingProfile).Assembly);
 
@@ -89,7 +92,6 @@ public sealed class AccountApi : IAsyncLifetime
             builder.Services.Remove(hosted);
 
         builder.Services.AddSingleton<TimeProvider>(Clock);
-        builder.Services.AddSingleton<ITenantContext>(new Brand());
         Replace<IUserAffiliateInfoRepository>(builder.Services, AnswerAffiliates);
         Replace<IUserRepository>(builder.Services, AnswerUsers);
         Replace<IMasterPasswordRepository>(builder.Services, (_, _) => Task.FromResult<MasterPassword?>(null));
@@ -99,6 +101,8 @@ public sealed class AccountApi : IAsyncLifetime
             WithdrawalAddresses.Add((AffiliatesBtc)args[0]!);
             return Task.FromResult((AffiliatesBtc)args[0]!);
         });
+        Replace<ITicketRepository>(builder.Services, AnswerTickets);
+        Replace<ITicketMessageRepository>(builder.Services, AnswerTicketMessages);
         Replace<IBlockchainService>(builder.Services, (_, _) => Task.FromResult(true));
         Replace<IConfigurationServiceAdapter>(builder.Services, (method, _) =>
             typeof(Task).GetMethod(nameof(Task.FromResult))!
@@ -111,7 +115,14 @@ public sealed class AccountApi : IAsyncLifetime
         });
 
         _service = builder.Build();
+        // Like TenantResolutionMiddleware, which leaves the hubs out.
+        _service.Use((context, next) =>
+        {
+            if (!context.Request.Path.StartsWithSegments("/hubs")) context.Items["tenantId"] = (long)BrandId;
+            return next(context);
+        });
         _service.MapControllers();
+        _service.MapHub<TicketHubService>("/hubs/tickets");
         await _service.StartAsync();
         Client.BaseAddress = new Uri(_service.Services.GetRequiredService<IServer>()
             .Features.Get<IServerAddressesFeature>()!.Addresses.Single());
@@ -183,6 +194,8 @@ public sealed class AccountApi : IAsyncLifetime
                     row.Status == 1 && row.Username.Equals((string)args[0]!, StringComparison.OrdinalIgnoreCase));
             case nameof(IUserAffiliateInfoRepository.GetAffiliatesAsync):
                 return Task.FromResult(Affiliates.Rows.ToList());
+            case nameof(IUserAffiliateInfoRepository.GetAffiliatesByIds):
+                return Task.FromResult(Affiliates.Rows.Where(row => ((long[])args[0]!).Contains(row.Id)).ToList());
             case nameof(IUserAffiliateInfoRepository.CheckAffiliateExistenceAsync):
                 var (email, userName) = ((string)args[0]!, (string)args[1]!);
                 var emailExists = email != "" && Affiliates.Rows.Any(row => row.Email.Equals(email, StringComparison.OrdinalIgnoreCase));
@@ -206,6 +219,54 @@ public sealed class AccountApi : IAsyncLifetime
                 (stored.VerificationCode, stored.Attempts) = (changed.VerificationCode, changed.Attempts);
                 stored.UpdatedAt = Clock.GetLocalNow().DateTime;
                 return Task.FromResult(changed);
+            default:
+                throw new NotSupportedException(method.Name);
+        }
+    }
+
+    private object AnswerTickets(MethodInfo method, object?[] args)
+    {
+        switch (method.Name)
+        {
+            case nameof(ITicketRepository.CreateTicket):
+                var created = (Ticket)args[0]!;
+                (created.Id, created.BrandId) = (Tickets.Count + 1, (long)args[1]!);
+                Tickets.Add(created);
+                return Task.FromResult(created);
+            case nameof(ITicketRepository.FindTicket) or nameof(ITicketRepository.GetTicketById):
+                return Task.FromResult(Tickets.SingleOrDefault(ticket => ticket.Id == (int)args[0]!));
+            case nameof(ITicketRepository.GetAllTicketsByAffiliateId):
+                return Task.FromResult(Tickets
+                    .Where(ticket => ticket.AffiliateId == (int)args[0]! && ticket.BrandId == (long)args[1]!).ToList());
+            case nameof(ITicketRepository.GetAllTickets) or nameof(ITicketRepository.GetTicketsByBrandId):
+                return Task.FromResult(Tickets.Where(ticket => ticket.BrandId == (int)args[0]!).ToList());
+            case nameof(ITicketRepository.DeleteTickets):
+                var deleted = (List<Ticket>)args[0]!;
+                Tickets.RemoveAll(deleted.Contains);
+                return Task.FromResult(deleted);
+            case nameof(ITicketRepository.GetImagesByTicketId) or nameof(ITicketRepository.DeleteImages):
+                return Task.FromResult<List<TicketImage>?>([]);
+            case nameof(ITicketRepository.GetMessagesByTicketId) or nameof(ITicketRepository.DeleteMessages):
+                return Task.FromResult<List<TicketMessage>?>([]);
+            default:
+                throw new NotSupportedException(method.Name);
+        }
+    }
+
+    private object AnswerTicketMessages(MethodInfo method, object?[] args)
+    {
+        switch (method.Name)
+        {
+            case nameof(ITicketMessageRepository.CreateTicketMessage):
+                var message = (TicketMessage)args[0]!;
+                TicketMessages.Add(message);
+                return Task.FromResult(message);
+            case nameof(ITicketMessageRepository.GetMessagesByTicketId):
+                return Task.FromResult(TicketMessages.Where(row => row.TicketId == (long)args[0]!).ToList());
+            case nameof(ITicketMessageRepository.UpdateMessagesByTicketId):
+                var read = TicketMessages.Where(row => row.TicketId == (int)args[0]!).ToList();
+                read.ForEach(row => row.IsRead = true);
+                return Task.FromResult(read);
             default:
                 throw new NotSupportedException(method.Name);
         }
@@ -244,11 +305,6 @@ public sealed class AccountApi : IAsyncLifetime
 
         public void Save(T changed, Predicate<T> matches)
             => Rows[Rows.FindIndex(matches)] = (T)Clone.Invoke(changed, null)!;
-    }
-
-    private sealed class Brand : ITenantContext
-    {
-        public long TenantId => BrandId;
     }
 }
 

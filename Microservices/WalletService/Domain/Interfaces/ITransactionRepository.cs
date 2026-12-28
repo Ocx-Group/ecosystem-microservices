@@ -14,4 +14,10 @@ public interface ITransactionRepository
     Task<int> GetLastTransactionId(long brandId);
     Task<Transaction?> GetTransactionByReference(string reference);
     Task<Transaction?> GetTransactionByTxnId(string idTransaction);
+
+    /// <summary>
+    /// Marks the purchase as credited, and tells whether it was this call that did it. The same notice can
+    /// arrive several times at once, and only one of them may credit.
+    /// </summary>
+    Task<bool> TryMarkAsCredited(long id);
 }

@@ -2,12 +2,14 @@ using AutoMapper;
 using Ecosystem.Domain.Core.MultiTenancy;
 using Ecosystem.WalletService.Application.Adapters;
 using Ecosystem.WalletService.Application.Commands.CoinPayments;
+using Ecosystem.WalletService.Application.Services;
 using Ecosystem.WalletService.Domain.Constants;
 using Ecosystem.WalletService.Domain.Extensions;
 using Ecosystem.WalletService.Domain.Interfaces;
 using Ecosystem.WalletService.Domain.Models;
 using Ecosystem.WalletService.Domain.Requests.ConPaymentRequest;
 using Ecosystem.WalletService.Domain.Responses;
+using Ecosystem.WalletService.Domain.Services;
 using MediatR;
 using Microsoft.Extensions.Logging;
 
@@ -17,6 +19,7 @@ public class CreateCoinPaymentHandler : IRequestHandler<CreateCoinPaymentCommand
 {
     private readonly ICoinPaymentsAdapter _adapter;
     private readonly ITransactionRepository _transactionRepository;
+    private readonly IProductValidationService _productValidator;
     private readonly ITenantContext _tenantContext;
     private readonly IMapper _mapper;
     private readonly ILogger<CreateCoinPaymentHandler> _logger;
@@ -24,12 +27,14 @@ public class CreateCoinPaymentHandler : IRequestHandler<CreateCoinPaymentCommand
     public CreateCoinPaymentHandler(
         ICoinPaymentsAdapter adapter,
         ITransactionRepository transactionRepository,
+        IProductValidationService productValidator,
         ITenantContext tenantContext,
         IMapper mapper,
         ILogger<CreateCoinPaymentHandler> logger)
     {
         _adapter = adapter;
         _transactionRepository = transactionRepository;
+        _productValidator = productValidator;
         _tenantContext = tenantContext;
         _mapper = mapper;
         _logger = logger;
@@ -38,6 +43,19 @@ public class CreateCoinPaymentHandler : IRequestHandler<CreateCoinPaymentCommand
     public async Task<CreateConPaymentsTransactionResponse?> Handle(
         CreateCoinPaymentCommand request, CancellationToken cancellationToken)
     {
+        // A matrix activation names a matrix, not a product: its notice checks the fee.
+        var isMatrixActivation = request.IpnUrl?.EndsWith(
+            CoinPaymentsConstants.MatrixIpnPath, StringComparison.OrdinalIgnoreCase) == true;
+
+        if (!isMatrixActivation
+            && !await _productValidator.IsPaidBy(request.Amount, request.Products, _tenantContext.TenantId))
+        {
+            _logger.LogWarning(
+                "CoinPayments purchase rejected for affiliate {ItemNumber}: {Amount} does not pay for its products",
+                request.ItemNumber, request.Amount);
+            return new CreateConPaymentsTransactionResponse { Error = "The amount does not pay for the products" };
+        }
+
         var paymentRequest = _mapper.Map<ConPaymentRequest>(request);
 
         ApplyDefaults(paymentRequest);

@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Microservices\GatewayService\Api\Ecosystem.GatewayService.Api.csproj" />
     <ProjectReference Include="..\..\Microservices\AccountService\Api\Ecosystem.AccountService.Api.csproj" />
+    <ProjectReference Include="..\..\Microservices\ConfigurationService\Api\Ecosystem.ConfigurationService.Api.csproj" />
     <ProjectReference Include="..\..\Microservices\InventoryService\Api\Ecosystem.InventoryService.Api.csproj" />
     <ProjectReference Include="..\..\Microservices\NotificationService\Api\Ecosystem.NotificationService.Api.csproj" />
     <ProjectReference Include="..\..\Microservices\WalletService\Api\Ecosystem.WalletService.Api.csproj" />

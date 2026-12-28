@@ -2,6 +2,7 @@ using Ecosystem.Domain.Core.Bus;
 using Ecosystem.Domain.Core.Events;
 using Ecosystem.WalletService.Application.Adapters;
 using Ecosystem.WalletService.Domain.Constants;
+using Ecosystem.WalletService.Domain.CustomModels;
 using Ecosystem.WalletService.Domain.Enums;
 using Ecosystem.WalletService.Domain.Interfaces;
 using Ecosystem.WalletService.Domain.Services;
@@ -16,6 +17,7 @@ public class BalancePaymentStrategy : IBalancePaymentStrategy
     private readonly IInvoiceDetailFactory _invoiceFactory;
     private readonly IDebitTransactionBuilder _debitBuilder;
     private readonly IBalanceValidationService _balanceValidator;
+    private readonly IOperationLock _operationLock;
     private readonly IPaymentNotificationService _notifications;
     private readonly IWalletRepository _walletRepository;
     private readonly IAccountServiceAdapter _accountAdapter;
@@ -29,6 +31,7 @@ public class BalancePaymentStrategy : IBalancePaymentStrategy
         IInvoiceDetailFactory invoiceFactory,
         IDebitTransactionBuilder debitBuilder,
         IBalanceValidationService balanceValidator,
+        IOperationLock operationLock,
         IPaymentNotificationService notifications,
         IWalletRepository walletRepository,
         IAccountServiceAdapter accountAdapter,
@@ -41,6 +44,7 @@ public class BalancePaymentStrategy : IBalancePaymentStrategy
         _invoiceFactory = invoiceFactory;
         _debitBuilder = debitBuilder;
         _balanceValidator = balanceValidator;
+        _operationLock = operationLock;
         _notifications = notifications;
         _walletRepository = walletRepository;
         _accountAdapter = accountAdapter;
@@ -57,9 +61,6 @@ public class BalancePaymentStrategy : IBalancePaymentStrategy
         var calc = _calculator.Calculate(validation.Products!, request.ProductsList);
         if (calc.Debit == Constants.EmptyValue) return false;
 
-        var balance = await _balanceValidator.ValidateBalance(request.AffiliateId, request.BrandId, calc.Debit);
-        if (!balance.IsSuccess) return false;
-
         var invoiceDetails = _invoiceFactory.CreateDetails(validation.Products!, request.ProductsList, request.BrandId);
 
         var debitRequest = await _debitBuilder.Reset()
@@ -71,7 +72,7 @@ public class BalancePaymentStrategy : IBalancePaymentStrategy
             .WithCommissionCalculation(request.IncludeInCommissionCalculation)
             .BuildAsync(request.BrandId);
 
-        var result = await _walletRepository.DebitEcoPoolTransactionSp(debitRequest);
+        var result = await ChargeAsync(request, calc.Debit, () => _walletRepository.DebitEcoPoolTransactionSp(debitRequest));
         if (result == null) return false;
 
         await _purchaseBonus.DistributeAsync(request, debitRequest.Debit);
@@ -135,9 +136,6 @@ public class BalancePaymentStrategy : IBalancePaymentStrategy
         var calc = _calculator.Calculate(validation.Products!, request.ProductsList);
         if (calc.Debit == Constants.EmptyValue) return false;
 
-        var balance = await _balanceValidator.ValidateBalance(request.AffiliateId, request.BrandId, calc.Debit);
-        if (!balance.IsSuccess) return false;
-
         var invoiceDetails = _invoiceFactory.CreateDetails(validation.Products!, request.ProductsList, request.BrandId);
 
         var debitRequest = await _debitBuilder.Reset()
@@ -149,7 +147,7 @@ public class BalancePaymentStrategy : IBalancePaymentStrategy
             .WithReceiptInfo(null, null, true)
             .BuildAsync(request.BrandId);
 
-        var result = await _walletRepository.MembershipDebitTransaction(debitRequest);
+        var result = await ChargeAsync(request, calc.Debit, () => _walletRepository.MembershipDebitTransaction(debitRequest));
         if (result == null) return false;
 
         await _eventBus.Publish(new UpdateActivationDateEvent(request.AffiliateId, request.BrandId));
@@ -164,6 +162,17 @@ public class BalancePaymentStrategy : IBalancePaymentStrategy
         }
 
         return true;
+    }
+
+    /// <summary>Checks the balance and charges it in the same turn. Null when the balance is not enough.</summary>
+    private async Task<InvoicesSpResponse?> ChargeAsync(
+        WalletRequestModel request, decimal amount, Func<Task<InvoicesSpResponse?>> charge)
+    {
+        await using var turn = await _operationLock.AcquireAsync(
+            OperationLockKeys.Balance(request.AffiliateId, request.BrandId));
+
+        var balance = await _balanceValidator.ValidateBalance(request.AffiliateId, request.BrandId, amount);
+        return balance.IsSuccess ? await charge() : null;
     }
 
     private static void ApplyCustomPricing(List<Domain.DTOs.ProductWalletDto.ProductWalletDto> products, decimal customPrice)

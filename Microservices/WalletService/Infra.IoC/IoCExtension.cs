@@ -3,6 +3,7 @@ using Ecosystem.WalletService.Application.Mappings;
 using Ecosystem.WalletService.Application.Services;
 using Ecosystem.WalletService.Application.Strategies;
 using Ecosystem.WalletService.Data.Context;
+using Ecosystem.WalletService.Data.Locking;
 using Ecosystem.WalletService.Data.Repositories;
 using Ecosystem.WalletService.Data.UnitOfWork;
 using Ecosystem.WalletService.Domain.Configuration;
@@ -76,6 +77,7 @@ public static class IoCExtension
         services.AddScoped<IInvoiceDetailFactory, InvoiceDetailFactory>();
         services.AddScoped<IDebitTransactionBuilder, DebitTransactionBuilder>();
         services.AddScoped<IBalanceValidationService, BalanceValidationService>();
+        services.AddScoped<ICoinPaymentsNoticeVerifier, CoinPaymentsNoticeVerifier>();
         services.AddScoped<IPaymentNotificationService, PaymentNotificationService>();
         services.AddScoped<IMembershipBonusService, MembershipBonusService>();
         services.AddScoped<IPurchaseBonusService, PurchaseBonusService>();
@@ -139,6 +141,8 @@ public static class IoCExtension
 
         // UnitOfWork takes the base DbContext, which AddDbContext does not register on its own.
         services.AddScoped<DbContext>(sp => sp.GetRequiredService<WalletServiceDbContext>());
+
+        services.AddSingleton<IOperationLock>(_ => new PostgresOperationLock(connectionString!));
     }
 
     private static void InjectGrpcClients(this IServiceCollection services, IConfiguration configuration)

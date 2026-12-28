@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using Ecosystem.AccountService.Application.Commands.AffiliateBtc;
 using Ecosystem.AccountService.Application.Queries.AffiliateBtc;
+using Ecosystem.Infra.IoC.MultiTenancy;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 
@@ -26,6 +27,7 @@ public class AffiliateBtcController : BaseController
     }
 
     [HttpPost]
+    [OwnAccountOnly("command", "AffiliateId")]
     public async Task<IActionResult> CreateAffiliateBtc([FromBody] CreateAffiliateBtcCommand command)
     {
         var result = await _mediator.Send(command);
@@ -36,6 +38,7 @@ public class AffiliateBtcController : BaseController
     }
 
     [HttpPut]
+    [OwnAccountOnly("command", "AffiliateId")]
     public async Task<IActionResult> CreateAffiliateBtcMobile([FromBody] CreateAffiliateBtcCommand command)
     {
         var result = await _mediator.Send(command);

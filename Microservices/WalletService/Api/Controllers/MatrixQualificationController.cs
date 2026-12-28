@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Ecosystem.Infra.IoC.MultiTenancy;
 using Ecosystem.WalletService.Application.Commands.MatrixQualification;
 using Ecosystem.WalletService.Application.Queries.MatrixQualification;
 using Ecosystem.WalletService.Domain.Requests.ConPaymentRequest;
@@ -58,6 +59,7 @@ public class MatrixQualificationController : BaseController
     }
 
     [HttpPost("process_direct_payment_matrix_activation_async")]
+    [OwnAccountOnly("request", "UserId")]
     public async Task<IActionResult> ProcessDirectPaymentMatrixActivationAsync([FromBody] MatrixRequest request)
     {
         var command = new ProcessDirectPaymentMatrixCommand
@@ -101,7 +103,7 @@ public class MatrixQualificationController : BaseController
             header => header.Value.ToString(),
             StringComparer.OrdinalIgnoreCase);
 
-        var result = await _mediator.Send(new CoinPaymentsMatrixActivationCommand(request, headers));
+        var result = await _mediator.Send(new CoinPaymentsMatrixActivationCommand(request, headers, await ReadRawBody()));
         return !result ? BadRequest() : Ok("IPN OK");
     }
 

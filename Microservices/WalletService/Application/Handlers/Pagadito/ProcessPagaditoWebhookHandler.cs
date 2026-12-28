@@ -1,4 +1,5 @@
 using Ecosystem.WalletService.Application.Commands.Pagadito;
+using Ecosystem.WalletService.Domain.Constants;
 using Ecosystem.WalletService.Domain.Interfaces;
 using Ecosystem.WalletService.Domain.Requests.PagaditoRequest;
 using Ecosystem.Domain.Core.MultiTenancy;
@@ -42,6 +43,13 @@ public class ProcessPagaditoWebhookHandler : IRequestHandler<ProcessPagaditoWebh
             return false;
         }
 
+        // Purchases made with another provider are confirmed by that provider.
+        if (!string.Equals(existingTransaction.PaymentMethod, Constants.Pagadito, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning("Transaction {Ern} was not paid with Pagadito", webhookRequest.Resource.Ern);
+            return false;
+        }
+
         if (existingTransaction.Acredited)
             return false;
 
@@ -55,18 +63,13 @@ public class ProcessPagaditoWebhookHandler : IRequestHandler<ProcessPagaditoWebh
             existingTransaction.Status = -1;
             existingTransaction.Acredited = false;
         }
-        else if (webhookRequest.Resource.Status == "COMPLETED" && !existingTransaction.Acredited)
+        else if (webhookRequest.Resource.Status == "COMPLETED")
         {
-            existingTransaction.Status = 100;
-            if (decimal.TryParse(webhookRequest.Resource.Amount?.Total,
-                System.Globalization.NumberStyles.Any,
-                System.Globalization.CultureInfo.InvariantCulture,
-                out var amountReceived))
-            {
-                existingTransaction.AmountReceived = amountReceived;
-            }
-            existingTransaction.Acredited = true;
-            existingTransaction.Reference = webhookRequest.Resource.Reference;
+            // Nothing here proves that Pagadito sent this: anybody could mark a purchase as paid.
+            _logger.LogError(
+                "Pagadito announces {Ern} as paid and the notice cannot be verified: check it in the Pagadito panel",
+                webhookRequest.Resource.Ern);
+            return false;
         }
 
         existingTransaction.UpdatedAt = DateTime.UtcNow;

@@ -3,6 +3,7 @@ using Ecosystem.Domain.Core.Caching;
 using Ecosystem.WalletService.Application.Adapters;
 using Ecosystem.WalletService.Application.Commands.CoinPay;
 using Ecosystem.WalletService.Application.Extensions;
+using Ecosystem.WalletService.Application.Services;
 using Ecosystem.WalletService.Domain.Configuration;
 using Ecosystem.WalletService.Domain.Constants;
 using Ecosystem.WalletService.Domain.Enums;
@@ -89,17 +90,19 @@ public class ProcessCoinPayWebhookHandler : IRequestHandler<ProcessCoinPayWebhoo
         // rather than from the (unresolved) tenant context.
         var brandId = transaction.BrandId;
 
-        if (notification.Amount < transaction.Amount)
-        {
-            _logger.LogWarning(
-                "CoinPay reported {Received} for reference {Reference} but {Expected} was expected",
-                notification.Amount, reference, transaction.Amount);
-            return false;
-        }
-
         if (transaction.Acredited || transaction.Status == Constants.CompletedStatusCode)
         {
             _logger.LogInformation("CoinPay reference {Reference} was already credited", reference);
+            return false;
+        }
+
+        var (statusId, amount) = await ResolvePayment(notification, transaction, reference);
+
+        if (amount < transaction.Amount)
+        {
+            _logger.LogWarning(
+                "CoinPay reported {Received} for reference {Reference} but {Expected} was expected",
+                amount, reference, transaction.Amount);
             return false;
         }
 
@@ -109,7 +112,7 @@ public class ProcessCoinPayWebhookHandler : IRequestHandler<ProcessCoinPayWebhoo
         {
             var credited = false;
 
-            switch (notification.TransactionStatus.Id)
+            switch (statusId)
             {
                 case Constants.CoinPayPendingStatusCode:
                     transaction.Status = Constants.RegisteredStatusCode;
@@ -123,8 +126,15 @@ public class ProcessCoinPayWebhookHandler : IRequestHandler<ProcessCoinPayWebhoo
                     break;
 
                 case Constants.CoinPaySuccessStatusCode:
+                    if (!await _transactionRepository.TryMarkAsCredited(transaction.Id))
+                    {
+                        await _unitOfWork.RollbackAsync();
+                        _logger.LogInformation("CoinPay reference {Reference} was already credited", reference);
+                        return false;
+                    }
+
                     transaction.Status = Constants.CompletedStatusCode;
-                    transaction.AmountReceived = notification.Amount;
+                    transaction.AmountReceived = amount;
                     transaction.Acredited = true;
                     transaction.IdTransaction = notification.IdTransaction.ToString();
                     credited = true;
@@ -135,7 +145,7 @@ public class ProcessCoinPayWebhookHandler : IRequestHandler<ProcessCoinPayWebhoo
                     // and the row is saved unchanged.
                     _logger.LogWarning(
                         "Unknown CoinPay transaction status {StatusId} for reference {Reference}",
-                        notification.TransactionStatus.Id, reference);
+                        statusId, reference);
                     break;
             }
 
@@ -164,6 +174,32 @@ public class ProcessCoinPayWebhookHandler : IRequestHandler<ProcessCoinPayWebhoo
             _logger.LogError(ex, "Failed to process the CoinPay webhook for reference {Reference}", reference);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Anybody can write a webhook, so the status and the amount are the ones CoinPay gives when asked.
+    /// A payment that cannot be confirmed throws: the answer is an error and CoinPay sends it again.
+    /// </summary>
+    private async Task<(int StatusId, decimal Amount)> ResolvePayment(
+        WebhookNotificationRequest notification, Transaction transaction, string reference)
+    {
+        var announced = notification.TransactionStatus?.Id ?? 0;
+        if (_appSettings.CoinPay?.ConfirmWithProvider == false)
+            return (announced, notification.Amount);
+
+        var payment = await _coinPayAdapter.GetPayment(notification.IdTransaction)
+            ?? throw new InvalidOperationException(
+                $"CoinPay did not confirm transaction {notification.IdTransaction} for reference {reference}.");
+
+        if (!payment.Mentions(reference, transaction.Address))
+            throw new InvalidOperationException(
+                $"CoinPay transaction {notification.IdTransaction} does not belong to reference {reference}.");
+
+        if (announced == Constants.CoinPaySuccessStatusCode && payment.StatusId != announced)
+            throw new InvalidOperationException(
+                $"CoinPay transaction {notification.IdTransaction} is announced as paid, but CoinPay gives status {payment.StatusId}.");
+
+        return (payment.StatusId, payment.Amount);
     }
 
     private async Task CreditPurchase(Transaction transaction, long brandId)
@@ -205,7 +241,7 @@ public class ProcessCoinPayWebhookHandler : IRequestHandler<ProcessCoinPayWebhoo
                 .ToList()
         };
 
-        var productType = await ResolveProductType(walletRequest, brandId);
+        var productType = await ResolveProductType(walletRequest, transaction, brandId);
         if (productType is null)
         {
             // Same reasoning: an inventory lookup failure must not leave the row credited.
@@ -229,11 +265,16 @@ public class ProcessCoinPayWebhookHandler : IRequestHandler<ProcessCoinPayWebhoo
             productType, transaction.AffiliateId);
     }
 
-    private async Task<ProductType?> ResolveProductType(WalletRequestModel request, long brandId)
+    private async Task<ProductType?> ResolveProductType(
+        WalletRequestModel request, Transaction transaction, long brandId)
     {
         var validation = await _productValidator.ValidateAndGetProducts(request.ProductsList, brandId);
         if (!validation.IsSuccess || validation.Products is null || validation.Products.Count == 0)
             return null;
+
+        if (!PurchasePrice.IsCoveredBy(transaction.Amount, validation.Products, request.ProductsList))
+            throw new InvalidOperationException(
+                $"CoinPay transaction {transaction.IdTransaction} paid {transaction.Amount}, less than its products cost.");
 
         return validation.Products.First().PaymentGroup switch
         {

@@ -4,6 +4,7 @@ using Ecosystem.AccountService.Application.DTOs;
 using Ecosystem.AccountService.Application.Queries.Affiliate;
 using Ecosystem.AccountService.Application.Services;
 using Ecosystem.AccountService.Domain.Requests.PaginationRequest;
+using Ecosystem.Infra.IoC.MultiTenancy;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 
@@ -194,6 +195,7 @@ public class UserAffiliateInfoController : BaseController
     }
 
     [HttpPost("validationCode")]
+    [OwnAccountOnly("command", "UserId")]
     public async Task<IActionResult> ValidationCode([FromBody] ValidationCodeCommand command, CancellationToken ct)
     {
         var result = await _mediator.Send(command, ct);

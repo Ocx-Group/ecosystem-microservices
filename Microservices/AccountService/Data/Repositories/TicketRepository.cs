@@ -32,6 +32,9 @@ public class TicketRepository : BaseRepository, ITicketRepository
             .AsNoTracking()
             .ToListAsync();
 
+    public Task<Ticket?> FindTicket(int ticketId)
+        => Context.Tickets.AsNoTracking().FirstOrDefaultAsync(t => t.Id == ticketId);
+
     public async Task<Ticket?> GetTicketById(int ticketId)
     {
         var ticket = await Context.Tickets.FirstOrDefaultAsync(t => t.Id == ticketId && t.DeletedAt == null);

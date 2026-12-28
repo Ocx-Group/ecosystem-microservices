@@ -11,6 +11,10 @@ public interface ICoinPayAdapter
     Task<GetNetworkResponse?> GetNetworksByIdCurrency(int currencyId);
     Task<CreateAddressResponse?> CreateAddress(CreateAddresRequest request);
     Task<GetTransactionByIdResponse?> GetTransactionById(int transactionId);
+
+    /// <summary>What CoinPay knows about a payment. Null when it cannot be read or CoinPay does not know it.</summary>
+    Task<CoinPayPayment?> GetPayment(int transactionId);
+
     Task<SendFundsResponse?> SendFunds(SendFundRequest request);
     Task<bool> VerifyTransactionSignature(SignatureParamsRequest request);
 }

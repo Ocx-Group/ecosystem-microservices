@@ -9,6 +9,9 @@ public interface ITicketRepository
     Task<List<Ticket>> GetTicketsByBrandId(int brandId);
     Task<List<Ticket>> GetAllTickets(int brandId);
     Task<Ticket?> GetTicketById(int ticketId);
+
+    /// <summary>The ticket alone, to know whose it is.</summary>
+    Task<Ticket?> FindTicket(int ticketId);
     Task<List<Ticket>> DeleteTickets(List<Ticket> tickets);
     Task<List<TicketImage>?> DeleteImages(List<TicketImage> ticketImages);
     Task<List<TicketMessage>?> DeleteMessages(List<TicketMessage> ticketMessages);

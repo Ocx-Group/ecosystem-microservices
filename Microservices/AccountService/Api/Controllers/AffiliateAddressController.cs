@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using Ecosystem.AccountService.Application.Commands.AffiliateAddress;
 using Ecosystem.AccountService.Application.Queries.AffiliateAddress;
+using Ecosystem.Infra.IoC.MultiTenancy;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 
@@ -31,6 +32,7 @@ public class AffiliateAddressController : BaseController
     }
 
     [HttpPost]
+    [OwnAccountOnly("command", "AffiliateId")]
     public async Task<IActionResult> CreateAffiliateAddress([FromBody] CreateAffiliateAddressCommand command, CancellationToken ct)
     {
         var result = await _mediator.Send(command, ct);

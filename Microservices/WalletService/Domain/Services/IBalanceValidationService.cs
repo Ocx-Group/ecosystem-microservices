@@ -14,4 +14,10 @@ public record BalanceValidationResult(
 public interface IBalanceValidationService
 {
     Task<BalanceValidationResult> ValidateBalance(int affiliateId, long brandId, decimal requiredAmount);
+
+    /// <summary>
+    /// What the account can still spend: the same amount the webs show as available, without what it has
+    /// already asked to withdraw. Read from the database, never from the cache.
+    /// </summary>
+    Task<decimal> GetSpendableBalance(int affiliateId, long brandId);
 }

@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Ecosystem.Infra.IoC.MultiTenancy;
 using Ecosystem.WalletService.Application.Commands.Wallet;
 using Ecosystem.WalletService.Application.Queries.Wallet;
 using Ecosystem.WalletService.Domain.Requests.TransferBalanceRequest;
@@ -78,6 +79,7 @@ public class WalletController : BaseController
     }
 
     [HttpPost("payWithMyBalance")]
+    [OwnAccountOnly("request", "AffiliateId")]
     public async Task<IActionResult> PayWithMyBalance([FromBody] WalletRequestModel request)
     {
         var response = await _mediator.Send(new PayWithBalanceCommand(request));
@@ -85,6 +87,7 @@ public class WalletController : BaseController
     }
 
     [HttpPost("payWithMyBalanceForOthers")]
+    [OwnAccountOnly("request", "AffiliateId")]
     public async Task<IActionResult> PayWithMyBalanceForOthers([FromBody] WalletRequestModel request)
     {
         var response = await _mediator.Send(new PayWithBalanceForOthersCommand(request));
@@ -92,6 +95,7 @@ public class WalletController : BaseController
     }
 
     [HttpPost("payWithMyBalanceModel2")]
+    [OwnAccountOnly("request", "AffiliateId")]
     public async Task<IActionResult> PayWithMyBalanceModel2([FromBody] WalletRequestModel request)
     {
         var response = await _mediator.Send(new PayWithBalanceModel2Command(request));
@@ -99,6 +103,7 @@ public class WalletController : BaseController
     }
 
     [HttpPost("payMembershipWithMyBalance")]
+    [OwnAccountOnly("request", "AffiliateId")]
     public async Task<IActionResult> PayMembershipWithMyBalance([FromBody] WalletRequestModel request)
     {
         var response = await _mediator.Send(new PayMembershipWithBalanceCommand(request));
@@ -113,6 +118,7 @@ public class WalletController : BaseController
     }
     
     [HttpPost("transferBalanceForNewAffiliates")]
+    [OwnAccountOnly("request", "FromAffiliateId")]
     public async Task<IActionResult> TransferBalanceForNewAffiliates([FromBody] TransferBalanceRequest request)
     {
         var response = await _mediator.Send(new TransferBalanceForNewAffiliateCommand(request));
@@ -165,6 +171,7 @@ public class WalletController : BaseController
     }
 
     [HttpPost("payWithMyBalanceCourses")]
+    [OwnAccountOnly("request", "AffiliateId")]
     public async Task<IActionResult> PayWithMyBalanceCourses([FromBody] WalletRequestModel request)
     {
         var response = await _mediator.Send(new PayWithBalanceCoursesCommand(request));

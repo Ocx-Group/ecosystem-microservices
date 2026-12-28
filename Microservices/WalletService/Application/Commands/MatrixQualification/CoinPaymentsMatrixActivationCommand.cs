@@ -3,4 +3,6 @@ using MediatR;
 
 namespace Ecosystem.WalletService.Application.Commands.MatrixQualification;
 
-public record CoinPaymentsMatrixActivationCommand(IpnRequest Request, Dictionary<string, string> Headers) : IRequest<bool>;
+/// <param name="RawBody">The body as it arrived: the signature is taken over those bytes.</param>
+public record CoinPaymentsMatrixActivationCommand(
+    IpnRequest Request, Dictionary<string, string> Headers, string RawBody) : IRequest<bool>;

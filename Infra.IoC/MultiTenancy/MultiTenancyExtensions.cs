@@ -18,6 +18,7 @@ public static class MultiTenancyExtensions
     {
         services.AddHttpContextAccessor();
         services.AddScoped<ITenantContext, HttpContextTenantContext>();
+        services.AddScoped<ISessionAccount, HttpContextSessionAccount>();
         services.AddScoped<ITenantStore, TTenantStore>();
         services.AddScoped<IApiTokenValidator, TTokenValidator>();
         return services;

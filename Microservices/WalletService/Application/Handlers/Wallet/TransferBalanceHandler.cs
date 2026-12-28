@@ -3,7 +3,6 @@ using Ecosystem.Domain.Core.Caching;
 using Ecosystem.WalletService.Application.Extensions;
 using Ecosystem.WalletService.Application.Adapters;
 using Ecosystem.WalletService.Application.Commands.Wallet;
-using Ecosystem.WalletService.Application.Queries.Wallet;
 using Ecosystem.WalletService.Domain.Constants;
 using Ecosystem.WalletService.Domain.Enums;
 using Ecosystem.WalletService.Domain.Extensions;
@@ -11,6 +10,7 @@ using Ecosystem.WalletService.Domain.Interfaces;
 using Ecosystem.WalletService.Domain.Requests.TransferBalanceRequest;
 using Ecosystem.WalletService.Domain.Requests.WalletTransactionRequest;
 using Ecosystem.WalletService.Domain.Responses;
+using Ecosystem.WalletService.Domain.Services;
 using Ecosystem.Domain.Core.MultiTenancy;
 using MediatR;
 using Microsoft.Extensions.Logging;
@@ -21,7 +21,8 @@ public class TransferBalanceHandler : IRequestHandler<TransferBalanceCommand, Se
 {
     private readonly IWalletRepository _walletRepository;
     private readonly IAccountServiceAdapter _accountServiceAdapter;
-    private readonly IMediator _mediator;
+    private readonly IBalanceValidationService _balanceValidator;
+    private readonly IOperationLock _operationLock;
     private readonly ICacheService _cacheService;
     private readonly ITenantContext _tenantContext;
     private readonly IMapper _mapper;
@@ -30,7 +31,8 @@ public class TransferBalanceHandler : IRequestHandler<TransferBalanceCommand, Se
     public TransferBalanceHandler(
         IWalletRepository walletRepository,
         IAccountServiceAdapter accountServiceAdapter,
-        IMediator mediator,
+        IBalanceValidationService balanceValidator,
+        IOperationLock operationLock,
         ICacheService cacheService,
         ITenantContext tenantContext,
         IMapper mapper,
@@ -39,7 +41,8 @@ public class TransferBalanceHandler : IRequestHandler<TransferBalanceCommand, Se
     {
         _walletRepository = walletRepository;
         _accountServiceAdapter = accountServiceAdapter;
-        _mediator = mediator;
+        _balanceValidator = balanceValidator;
+        _operationLock = operationLock;
         _cacheService = cacheService;
         _tenantContext = tenantContext;
         _mapper = mapper;
@@ -74,8 +77,6 @@ public class TransferBalanceHandler : IRequestHandler<TransferBalanceCommand, Se
         if (currentUser is null)
             return new ServicesResponse { Success = false, Message = "Error", Code = 400 };
 
-        var userBalance = await _mediator.Send(new GetBalanceInformationQuery(data.FromAffiliateId), cancellationToken);
-
         if (!data.IsAuthorizedBy(currentUser))
             return new ServicesResponse
                 { Success = false, Message = "El código de seguridad no coincidec.", Code = 400 };
@@ -84,7 +85,10 @@ public class TransferBalanceHandler : IRequestHandler<TransferBalanceCommand, Se
             return new ServicesResponse
                 { Success = false, Message = "El monto debe ser mayor que cero.", Code = 400 };
 
-        if (amount > userBalance.AvailableBalance)
+        await using var turn = await _operationLock.AcquireAsync(
+            OperationLockKeys.Balance(data.FromAffiliateId, brandId), cancellationToken);
+
+        if (amount > await _balanceValidator.GetSpendableBalance(data.FromAffiliateId, brandId))
             return new ServicesResponse
                 { Success = false, Message = "El monto es mayor al saldo disponible.", Code = 400 };
 

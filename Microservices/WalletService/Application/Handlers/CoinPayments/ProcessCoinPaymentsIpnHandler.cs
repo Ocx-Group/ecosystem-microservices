@@ -4,7 +4,7 @@ using Ecosystem.Domain.Core.Events;
 using Ecosystem.WalletService.Application.Adapters;
 using Ecosystem.WalletService.Application.Commands.CoinPayments;
 using Ecosystem.WalletService.Application.Extensions;
-using Ecosystem.WalletService.Domain.Configuration;
+using Ecosystem.WalletService.Application.Services;
 using Ecosystem.WalletService.Domain.Constants;
 using Ecosystem.WalletService.Domain.CustomModels;
 using Ecosystem.WalletService.Domain.Enums;
@@ -15,7 +15,6 @@ using Ecosystem.WalletService.Domain.Requests.ConPaymentRequest;
 using Ecosystem.WalletService.Domain.Services;
 using MediatR;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using ProductsRequests = Ecosystem.WalletService.Domain.Requests.WalletRequest.ProductsRequests;
 using WalletRequestModel = Ecosystem.WalletService.Domain.Requests.WalletRequest.WalletRequest;
 
@@ -23,38 +22,38 @@ namespace Ecosystem.WalletService.Application.Handlers.CoinPayments;
 
 public class ProcessCoinPaymentsIpnHandler : IRequestHandler<ProcessCoinPaymentsIpnCommand, bool>
 {
-    private readonly ICoinPaymentsAdapter _adapter;
+    private readonly ICoinPaymentsNoticeVerifier _verifier;
     private readonly ITransactionRepository _transactionRepository;
     private readonly IInvoiceRepository _invoiceRepository;
+    private readonly IAccountServiceAdapter _accountAdapter;
     private readonly IProductValidationService _productValidator;
     private readonly IExternalPaymentStrategy _paymentStrategy;
     private readonly ICacheService _cacheService;
     private readonly IEventBus _eventBus;
     private readonly IUnitOfWork _unitOfWork;
-    private readonly ApplicationConfiguration _appSettings;
     private readonly ILogger<ProcessCoinPaymentsIpnHandler> _logger;
 
     public ProcessCoinPaymentsIpnHandler(
-        ICoinPaymentsAdapter adapter,
+        ICoinPaymentsNoticeVerifier verifier,
         ITransactionRepository transactionRepository,
         IInvoiceRepository invoiceRepository,
+        IAccountServiceAdapter accountAdapter,
         IProductValidationService productValidator,
         IExternalPaymentStrategy paymentStrategy,
         ICacheService cacheService,
         IEventBus eventBus,
         IUnitOfWork unitOfWork,
-        IOptions<ApplicationConfiguration> appSettings,
         ILogger<ProcessCoinPaymentsIpnHandler> logger)
     {
-        _adapter = adapter;
+        _verifier = verifier;
         _transactionRepository = transactionRepository;
         _invoiceRepository = invoiceRepository;
+        _accountAdapter = accountAdapter;
         _productValidator = productValidator;
         _paymentStrategy = paymentStrategy;
         _cacheService = cacheService;
         _eventBus = eventBus;
         _unitOfWork = unitOfWork;
-        _appSettings = appSettings.Value;
         _logger = logger;
     }
 
@@ -62,13 +61,9 @@ public class ProcessCoinPaymentsIpnHandler : IRequestHandler<ProcessCoinPayments
     {
         var ipn = command.Request;
 
-        if (!IsRequestValid(command))
-        {
-            _logger.LogWarning("Rejected CoinPayments IPN for txn {TxnId}: invalid request", ipn.txn_id);
-            return false;
-        }
-
-        var transaction = await _transactionRepository.GetTransactionByTxnId(ipn.txn_id);
+        var transaction = string.IsNullOrEmpty(ipn.txn_id)
+            ? null
+            : await _transactionRepository.GetTransactionByTxnId(ipn.txn_id);
         if (transaction is null)
         {
             _logger.LogWarning("No transaction found for CoinPayments txn {TxnId}", ipn.txn_id);
@@ -83,15 +78,22 @@ public class ProcessCoinPaymentsIpnHandler : IRequestHandler<ProcessCoinPayments
             return false;
         }
 
+        var notice = await _verifier.VerifyAsync(ipn, command.Headers, command.RawBody);
+        if (notice is null)
+        {
+            _logger.LogWarning("Rejected CoinPayments IPN for txn {TxnId}", ipn.txn_id);
+            return false;
+        }
+
         // The IPN is anonymous, so the brand comes from the stored transaction rather than from
         // the (unresolved) tenant context.
         var brandId = transaction.BrandId;
 
-        transaction.Status = ipn.status;
-        transaction.AmountReceived = ipn.received_amount;
+        transaction.Status = notice.Status;
+        transaction.AmountReceived = notice.AmountReceived;
         transaction.UpdatedAt = DateTime.UtcNow;
 
-        if (ipn.status == Constants.ExpiredStatusCode)
+        if (notice.Status == Constants.ExpiredStatusCode)
         {
             await HandleCancelled(transaction, brandId);
             return false;
@@ -104,7 +106,7 @@ public class ProcessCoinPaymentsIpnHandler : IRequestHandler<ProcessCoinPayments
             var credited = false;
 
             if (!transaction.Acredited)
-                credited = await CreditPurchase(transaction, ipn, brandId);
+                credited = await CreditPurchase(transaction, brandId);
 
             await _transactionRepository.UpdateTransactionAsync(transaction);
             await _unitOfWork.CommitAsync();
@@ -113,7 +115,7 @@ public class ProcessCoinPaymentsIpnHandler : IRequestHandler<ProcessCoinPayments
                 await _cacheService.InvalidateBalanceAsync(transaction.AffiliateId);
 
             _logger.LogInformation(
-                "CoinPayments IPN processed for txn {TxnId} with status {Status}", ipn.txn_id, ipn.status);
+                "CoinPayments IPN processed for txn {TxnId} with status {Status}", ipn.txn_id, notice.Status);
 
             return true;
         }
@@ -123,48 +125,6 @@ public class ProcessCoinPaymentsIpnHandler : IRequestHandler<ProcessCoinPayments
             _logger.LogError(ex, "Failed to process the CoinPayments IPN for txn {TxnId}", ipn.txn_id);
             return false;
         }
-    }
-
-    /// <summary>
-    /// Reproduces the provider's own envelope checks. The HMAC comparison stays behind
-    /// <c>RequireIpnSignature</c>: the old service never validated the digest, so the configured
-    /// IpnSecret has never been proven against live traffic and enabling it blindly would reject
-    /// every legitimate payment.
-    /// </summary>
-    private bool IsRequestValid(ProcessCoinPaymentsIpnCommand command)
-    {
-        var ipn = command.Request;
-
-        if (!string.Equals(ipn.ipn_mode, CoinPaymentsConstants.IpnModeHmac, StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        if (!command.Headers.TryGetValue(CoinPaymentsConstants.SignatureHeader, out var signature)
-            || string.IsNullOrEmpty(signature))
-            return false;
-
-        if (string.IsNullOrEmpty(ipn.merchant))
-            return false;
-
-        if (ipn.ipn_type != CoinPaymentsConstants.IpnTypeApi)
-            return false;
-
-        if (!CoinPaymentsConstants.ValidCurrencies.Contains(ipn.currency1))
-            return false;
-
-        if (_appSettings.ConPayments?.RequireIpnSignature != true)
-            return true;
-
-        if (!string.Equals(ipn.merchant, _appSettings.ConPayments.MerchantId, StringComparison.Ordinal))
-        {
-            _logger.LogWarning("CoinPayments IPN for txn {TxnId} carries an unknown merchant", ipn.txn_id);
-            return false;
-        }
-
-        if (_adapter.VerifyIpnSignature(command.RawBody, signature))
-            return true;
-
-        _logger.LogWarning("CoinPayments IPN for txn {TxnId} failed HMAC verification", ipn.txn_id);
-        return false;
     }
 
     /// <summary>
@@ -196,15 +156,20 @@ public class ProcessCoinPaymentsIpnHandler : IRequestHandler<ProcessCoinPayments
     }
 
     /// <summary>Credits the purchase once funds arrived. Returns whether the wallet was touched.</summary>
-    private async Task<bool> CreditPurchase(Transaction transaction, IpnRequest ipn, long brandId)
+    private async Task<bool> CreditPurchase(Transaction transaction, long brandId)
     {
         // Funds received (1) and complete (100) both credit, matching the old service: the
         // provider considers the payment good from the first confirmation onwards.
-        if (ipn.status is not (CoinPaymentsConstants.FundsReceivedStatusCode or Constants.CompletedStatusCode))
+        if (transaction.Status is not (CoinPaymentsConstants.FundsReceivedStatusCode or Constants.CompletedStatusCode))
             return false;
 
-        // No amount comparison here, deliberately: received_amount is an int and the stored amount
-        // carries the 1% surcharge, so any such check would reject correct payments.
+        if (!await _transactionRepository.TryMarkAsCredited(transaction.Id))
+        {
+            // Another copy of this notice got here first. The row is saved again below.
+            transaction.Acredited = true;
+            return false;
+        }
+
         if (await _invoiceRepository.InvoiceExistsByReceiptNumber(transaction.IdTransaction, brandId))
         {
             _logger.LogInformation(
@@ -219,10 +184,15 @@ public class ProcessCoinPaymentsIpnHandler : IRequestHandler<ProcessCoinPayments
             return false;
         }
 
+        // Whoever opened the purchase, not whoever the notice names.
+        var userInfo = await _accountAdapter.GetUserInfo(transaction.AffiliateId, brandId);
+        if (userInfo?.UserName is null)
+            throw new InvalidOperationException($"No account found for affiliate {transaction.AffiliateId}.");
+
         var walletRequest = new WalletRequestModel
         {
-            AffiliateId = ipn.item_number,
-            AffiliateUserName = ipn.item_name,
+            AffiliateId = transaction.AffiliateId,
+            AffiliateUserName = userInfo.UserName,
             PurchaseFor = Constants.EmptyValue,
             Bank = Constants.CoinPayments,
             PaymentMethod = CoinPaymentsConstants.PaymentMethodId,
@@ -233,7 +203,7 @@ public class ProcessCoinPaymentsIpnHandler : IRequestHandler<ProcessCoinPayments
                 .ToList()
         };
 
-        var productType = await ResolveProductType(walletRequest, brandId);
+        var productType = await ResolveProductType(walletRequest, transaction, brandId);
         if (productType is null)
         {
             // Usually the inventory service being unreachable. Throwing rolls the whole IPN back
@@ -282,11 +252,17 @@ public class ProcessCoinPaymentsIpnHandler : IRequestHandler<ProcessCoinPayments
         }
     }
 
-    private async Task<ProductType?> ResolveProductType(WalletRequestModel request, long brandId)
+    private async Task<ProductType?> ResolveProductType(
+        WalletRequestModel request, Transaction transaction, long brandId)
     {
         var validation = await _productValidator.ValidateAndGetProducts(request.ProductsList, brandId);
         if (!validation.IsSuccess || validation.Products is null || validation.Products.Count == 0)
             return null;
+
+        // The provider guarantees that the amount of the purchase was paid; the buyer wrote that amount.
+        if (!PurchasePrice.IsCoveredBy(transaction.Amount, validation.Products, request.ProductsList))
+            throw new InvalidOperationException(
+                $"CoinPayments transaction {transaction.IdTransaction} paid {transaction.Amount}, less than its products cost.");
 
         return validation.Products.First().PaymentGroup switch
         {

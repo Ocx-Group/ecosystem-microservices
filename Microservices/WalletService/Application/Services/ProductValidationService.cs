@@ -25,6 +25,13 @@ public class ProductValidationService : IProductValidationService
         if (requestedProducts is not { Count: > 0 })
             return ProductValidationResult.Fail("La lista de productos está vacía");
 
+        // A negative quantity turns the charge into a payment to the buyer.
+        if (requestedProducts.Any(p => p.Count <= 0))
+        {
+            _logger.LogWarning("Purchase rejected for brand {BrandId}: a quantity is not positive", brandId);
+            return ProductValidationResult.Fail("La cantidad debe ser mayor que cero");
+        }
+
         var productIds = requestedProducts.Select(p => p.IdProduct).ToArray();
         var products = await _inventoryAdapter.GetProductsByIdsAsync(productIds, brandId);
 

@@ -20,6 +20,7 @@ public class CreateCreditAdminHandler : IRequestHandler<CreateCreditAdminCommand
     private readonly ICacheService _cacheService;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ITenantContext _tenantContext;
+    private readonly ISessionAccount _sessionAccount;
     private readonly ILogger<CreateCreditAdminHandler> _logger;
     private readonly IConfigurationAdapter _configurationAdapter;
 
@@ -30,6 +31,7 @@ public class CreateCreditAdminHandler : IRequestHandler<CreateCreditAdminCommand
         ICacheService cacheService,
         IUnitOfWork unitOfWork,
         ITenantContext tenantContext,
+        ISessionAccount sessionAccount,
         IConfigurationAdapter configurationAdapter,
         ILogger<CreateCreditAdminHandler> logger)
     {
@@ -39,6 +41,7 @@ public class CreateCreditAdminHandler : IRequestHandler<CreateCreditAdminCommand
         _cacheService = cacheService;
         _unitOfWork = unitOfWork;
         _tenantContext = tenantContext;
+        _sessionAccount = sessionAccount;
         _configurationAdapter = configurationAdapter;
         _logger = logger;
     }
@@ -68,7 +71,8 @@ public class CreateCreditAdminHandler : IRequestHandler<CreateCreditAdminCommand
         var wallet = new Domain.Models.Wallet
         {
             AffiliateId = user.Id,
-            UserId = 1,
+            // Whoever gave it, so a credit nobody recognises can be traced.
+            UserId = _sessionAccount.PanelUserId ?? Constants.AdminUserId,
             Credit = (decimal)request.Amount,
             Debit = 0,
             Deferred = 0,
@@ -104,6 +108,10 @@ public class CreateCreditAdminHandler : IRequestHandler<CreateCreditAdminCommand
 
             await _unitOfWork.CommitAsync();
             await _cacheService.InvalidateBalanceAsync(user.Id);
+
+            _logger.LogInformation(
+                "Administrative credit of {Amount} for affiliate {AffiliateId} of brand {BrandId}, given by panel user {PanelUserId}",
+                wallet.Credit, user.Id, brandId, _sessionAccount.PanelUserId);
 
             return true;
         }
