@@ -92,7 +92,9 @@ public abstract class CoinPaymentsBaseAdapter
             return new Domain.Responses.BaseResponses.RestResponse
             {
                 Content = null,
-                StatusCode = HttpStatusCode.ServiceUnavailable,
+                StatusCode = ProviderAnswers.NeverLeft(ex)
+                    ? HttpStatusCode.ServiceUnavailable
+                    : HttpStatusCode.BadGateway,
                 StatusDescription = ex.Message
             };
         }

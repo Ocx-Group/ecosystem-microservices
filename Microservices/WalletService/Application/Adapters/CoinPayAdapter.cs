@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using Ecosystem.WalletService.Domain.Configuration;
 using Ecosystem.WalletService.Domain.Constants;
@@ -81,8 +82,39 @@ public class CoinPayAdapter : CoinPayBaseAdapter, ICoinPayAdapter
 
     public async Task<SendFundsResponse?> SendFunds(SendFundRequest request)
     {
-        var response = await Post(CoinPayRoutes.SendFundsRoute, request);
-        return Deserialize<SendFundsResponse>(response, nameof(SendFunds));
+        // Signing in goes first and apart: if that is what fails, nothing was sent.
+        try
+        {
+            if (!await SignIn()) return Refused("No se pudo iniciar sesión en CoinPay.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not sign in to CoinPay to send funds");
+            return Refused("No se pudo iniciar sesión en CoinPay.");
+        }
+
+        IRestResponse response;
+        try
+        {
+            response = await Post(CoinPayRoutes.SendFundsRoute, request);
+        }
+        catch (HttpRequestException ex) when (ProviderAnswers.NeverLeft(ex))
+        {
+            _logger.LogError(ex, "Could not reach CoinPay to send funds");
+            return Refused("No hay conexión con CoinPay.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            _logger.LogError(ex, "CoinPay did not answer whether the funds were sent");
+            return null;
+        }
+
+        return ProviderAnswers.IsRefusal(response.StatusCode)
+            ? Refused($"HTTP {(int)response.StatusCode}.")
+            : Deserialize<SendFundsResponse>(response, nameof(SendFunds));
+
+        static SendFundsResponse Refused(string reason)
+            => new() { StatusCode = (int)HttpStatusCode.BadGateway, Message = reason };
     }
 
     private T? Deserialize<T>(IRestResponse response, string operation) where T : class

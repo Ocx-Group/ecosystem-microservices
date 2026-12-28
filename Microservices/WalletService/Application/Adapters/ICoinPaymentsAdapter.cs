@@ -10,6 +10,7 @@ public interface ICoinPaymentsAdapter
     Task<GetCoinBalancesResponse?> GetCoinBalances(bool includeZeroBalances);
     Task<CreateConPaymentsTransactionResponse?> CreatePayment(ConPaymentRequest request);
     Task<GetTransactionInfoResponse?> GetTransactionInfo(string txnId, bool full);
+    /// <summary>Null when it is not known whether the money left. A refusal is never null.</summary>
     Task<CoinPaymentWithdrawalResponse?> CreateMassWithdrawal(IEnumerable<CoinPaymentMassWithdrawalRequest> requests);
 
     /// <summary>

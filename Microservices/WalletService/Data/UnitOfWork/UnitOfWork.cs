@@ -34,6 +34,8 @@ public class UnitOfWork(DbContext context) : IUnitOfWork
 
     public async Task RollbackAsync()
     {
+        // Otherwise the next save would write what is being undone here.
+        _context.ChangeTracker.Clear();
         await _transaction.RollbackAsync();
         await _transaction.DisposeAsync();
     }

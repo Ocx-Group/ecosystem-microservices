@@ -1,4 +1,5 @@
 using Ecosystem.Domain.Core.Caching;
+using Ecosystem.Domain.Core.MultiTenancy;
 using Ecosystem.WalletService.Application.Extensions;
 using Ecosystem.WalletService.Application.Commands.WalletRequest;
 using Ecosystem.WalletService.Domain.Enums;
@@ -14,15 +15,21 @@ public class ProcessWalletRequestOptionHandler : IRequestHandler<ProcessWalletRe
 {
     private readonly IWalletRequestRepository _walletRequestRepository;
     private readonly ICacheService _cacheService;
+    private readonly IOperationLock _operationLock;
+    private readonly ITenantContext _tenantContext;
     private readonly ILogger<ProcessWalletRequestOptionHandler> _logger;
 
     public ProcessWalletRequestOptionHandler(
         IWalletRequestRepository walletRequestRepository,
         ICacheService cacheService,
+        IOperationLock operationLock,
+        ITenantContext tenantContext,
         ILogger<ProcessWalletRequestOptionHandler> logger)
     {
         _walletRequestRepository = walletRequestRepository;
         _cacheService = cacheService;
+        _operationLock = operationLock;
+        _tenantContext = tenantContext;
         _logger = logger;
     }
 
@@ -53,7 +60,14 @@ public class ProcessWalletRequestOptionHandler : IRequestHandler<ProcessWalletRe
 
     private async Task CancelWalletRequestsAsync(List<long> ids)
     {
-        var idsList = await _walletRequestRepository.GetWalletRequestsByIds(ids);
+        var brandId = _tenantContext.TenantId;
+
+        // Not while somebody is paying them, and never what is already closed.
+        await using var turn = await _operationLock.AcquireAsync(OperationLockKeys.Payouts(brandId));
+        var idsList = (await _walletRequestRepository.GetWalletRequestsByIds(ids))
+            .Where(x => x.BrandId == brandId &&
+                        x.Status is (short)WalletRequestStatus.pending or (short)WalletRequestStatus.paying)
+            .ToList();
 
         if (idsList is { Count: 0 })
             return;
@@ -69,11 +83,7 @@ public class ProcessWalletRequestOptionHandler : IRequestHandler<ProcessWalletRe
             item.Status = WalletRequestStatus.cancel.ToByte();
         });
 
-        foreach (var userId in ids)
-        {
-            await _cacheService.InvalidateBalanceAsync((int)userId);
-        }
-
-        await _walletRequestRepository.UpdateBulkWalletRequestsAsync(idsList.ToList());
+        await _walletRequestRepository.UpdateBulkWalletRequestsAsync(idsList);
+        await _cacheService.InvalidateBalanceAsync(idsList.Select(x => x.AffiliateId).Distinct().ToArray());
     }
 }

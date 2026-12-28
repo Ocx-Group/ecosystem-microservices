@@ -1,57 +1,37 @@
-using Ecosystem.Domain.Core.Caching;
 using Ecosystem.Domain.Core.MultiTenancy;
 using Ecosystem.WalletService.Application.Adapters;
 using Ecosystem.WalletService.Application.Commands.CoinPayments;
-using Ecosystem.WalletService.Application.Extensions;
+using Ecosystem.WalletService.Application.Services;
 using Ecosystem.WalletService.Domain.Constants;
-using Ecosystem.WalletService.Domain.Enums;
 using Ecosystem.WalletService.Domain.Interfaces;
-using Ecosystem.WalletService.Domain.Models;
 using Ecosystem.WalletService.Domain.Requests.ConPaymentRequest;
 using Ecosystem.WalletService.Domain.Responses;
 using MediatR;
 using Microsoft.Extensions.Logging;
-// Disambiguates from the Ecosystem.WalletService.Application.*.Wallet namespaces.
-using WalletModel = Ecosystem.WalletService.Domain.Models.Wallet;
 
 namespace Ecosystem.WalletService.Application.Handlers.CoinPayments;
 
 public class CreateMassWithdrawalHandler : IRequestHandler<CreateMassWithdrawalCommand, CoinPaymentWithdrawalResponse?>
 {
-    /// <summary>A request paired with the payout address resolved for its affiliate.</summary>
-    private sealed record PayableWithdrawal(CoinPaymentsWithdrawalRequest Request, string Address);
-
     private readonly ICoinPaymentsAdapter _adapter;
-    private readonly IAccountServiceAdapter _accountAdapter;
     private readonly IConfigurationAdapter _configurationAdapter;
-    private readonly IWalletRepository _walletRepository;
-    private readonly IWalletWithDrawalRepository _walletWithdrawalRepository;
-    private readonly IWalletRequestRepository _walletRequestRepository;
-    private readonly ICacheService _cacheService;
-    private readonly IUnitOfWork _unitOfWork;
+    private readonly IWithdrawalPayouts _payouts;
+    private readonly IOperationLock _operationLock;
     private readonly ITenantContext _tenantContext;
     private readonly ILogger<CreateMassWithdrawalHandler> _logger;
 
     public CreateMassWithdrawalHandler(
         ICoinPaymentsAdapter adapter,
-        IAccountServiceAdapter accountAdapter,
         IConfigurationAdapter configurationAdapter,
-        IWalletRepository walletRepository,
-        IWalletWithDrawalRepository walletWithdrawalRepository,
-        IWalletRequestRepository walletRequestRepository,
-        ICacheService cacheService,
-        IUnitOfWork unitOfWork,
+        IWithdrawalPayouts payouts,
+        IOperationLock operationLock,
         ITenantContext tenantContext,
         ILogger<CreateMassWithdrawalHandler> logger)
     {
         _adapter = adapter;
-        _accountAdapter = accountAdapter;
         _configurationAdapter = configurationAdapter;
-        _walletRepository = walletRepository;
-        _walletWithdrawalRepository = walletWithdrawalRepository;
-        _walletRequestRepository = walletRequestRepository;
-        _cacheService = cacheService;
-        _unitOfWork = unitOfWork;
+        _payouts = payouts;
+        _operationLock = operationLock;
         _tenantContext = tenantContext;
         _logger = logger;
     }
@@ -63,188 +43,109 @@ public class CreateMassWithdrawalHandler : IRequestHandler<CreateMassWithdrawalC
             return null;
 
         var brandId = _tenantContext.TenantId;
-        var payable = await ResolvePayableWithdrawals(command.Requests, brandId);
-
-        if (payable.Count == 0)
-        {
-            _logger.LogWarning("None of the {Count} withdrawal requests could be paid", command.Requests.Count);
-            return null;
-        }
-
-        var response = await _adapter.CreateMassWithdrawal(payable.Select(p => new CoinPaymentMassWithdrawalRequest
-        {
-            Amount = p.Request.Amount - Constants.CoinPaymentTax,
-            Address = p.Address,
-            Currency = Constants.CoinPaymentsBnbCurrency
-        }));
-
-        if (response?.Result is null)
-        {
-            _logger.LogWarning("CoinPayments refused the mass withdrawal: {Error}", response?.Error);
-            return response;
-        }
-
+        await using var turn = await _operationLock.AcquireAsync(OperationLockKeys.Payouts(brandId), cancellationToken);
         var brandConfig = await _configurationAdapter.GetBrandConfiguration(brandId, cancellationToken);
 
-        await RecordSuccessfulWithdrawals(payable, response, brandId, brandConfig?.AdminUserName);
+        // The webs list each entry with its reason, and only when the answer as a whole is "ok".
+        var result = new Dictionary<string, WithdrawalInfo>();
+        var payouts = await TakeAsync(command.Requests, result);
 
-        return response;
-    }
-
-    /// <summary>
-    /// Keeps only the requests that can actually be paid, each carrying its own address.
-    /// Pairing them here — rather than by index against the original list, as the old service
-    /// did — is what stops a skipped request from shifting every later payout onto the wrong
-    /// affiliate.
-    /// </summary>
-    private async Task<List<PayableWithdrawal>> ResolvePayableWithdrawals(
-        IReadOnlyList<CoinPaymentsWithdrawalRequest> requests, long brandId)
-    {
-        var payable = new List<PayableWithdrawal>();
-
-        foreach (var request in requests)
+        if (payouts.Count > 0)
         {
-            var user = await _accountAdapter.GetUserInfo(request.AffiliateId, brandId);
-            if (user?.UserName is null)
-            {
-                _logger.LogWarning("No account found for affiliate {AffiliateId}", request.AffiliateId);
-                continue;
-            }
+            var response = await SendAsync(payouts);
 
-            if (await _walletRequestRepository.GetByIdAsync((int)request.Id) is null)
-            {
-                _logger.LogWarning("Withdrawal request {RequestId} no longer exists", request.Id);
-                continue;
-            }
-
-            var addresses = await _accountAdapter.GetAffiliateBtcByAffiliateId(request.AffiliateId, brandId);
-            var address = addresses?.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.Address))?.Address;
-
-            if (string.IsNullOrWhiteSpace(address))
-            {
-                _logger.LogWarning("No payout address on file for affiliate {AffiliateId}", request.AffiliateId);
-                continue;
-            }
-
-            payable.Add(new PayableWithdrawal(request, address));
+            // From here on it is not cancelled: somebody closing the page must not leave a payment halfway.
+            for (var i = 0; i < payouts.Count; i++)
+                result[Name(payouts[i].RequestId)] = await CloseAsync(payouts[i], response, i, brandConfig?.AdminUserName);
         }
 
-        return payable;
+        return new CoinPaymentWithdrawalResponse { Error = CoinPaymentsConstants.SuccessError, Result = result };
     }
 
-    private async Task RecordSuccessfulWithdrawals(
-        List<PayableWithdrawal> payable,
-        CoinPaymentWithdrawalResponse response,
-        long brandId,
-        string? adminUserName)
+    /// <summary>Takes the requests that can be paid and notes down why the others cannot.</summary>
+    private async Task<List<WithdrawalPayout>> TakeAsync(
+        IReadOnlyList<CoinPaymentsWithdrawalRequest> requests, Dictionary<string, WithdrawalInfo> result)
     {
-        foreach (var (key, info) in response.Result!)
+        var payouts = new List<WithdrawalPayout>();
+
+        foreach (var request in requests.DistinctBy(r => r.Id))
         {
-            if (!string.Equals(info.Error, CoinPaymentsConstants.SuccessError, StringComparison.OrdinalIgnoreCase))
-            {
-                _logger.LogWarning("CoinPayments rejected withdrawal {Key}: {Error}", key, info.Error);
-                continue;
-            }
-
-            // Keys are wd1..wdN in the order the adapter enumerated the payable list.
-            var index = ParseWithdrawalIndex(key);
-            if (index is null || index.Value >= payable.Count)
-            {
-                _logger.LogError(
-                    "CoinPayments returned the unexpected withdrawal key {Key}; it will not be recorded", key);
-                continue;
-            }
-
-            var (request, address) = payable[index.Value];
+            WithdrawalPayout? payout = null;
+            string? problem;
 
             try
             {
-                await RecordWithdrawal(request, address, brandId, adminUserName);
+                (payout, problem) = request.Amount > Constants.CoinPaymentTax
+                    ? await _payouts.TakeAsync(request.Id, request.AffiliateId, request.Amount)
+                    : (null, "el monto no cubre la comisión.");
             }
             catch (Exception ex)
             {
-                // The funds already left CoinPayments, so this needs manual reconciliation:
-                // log loudly and keep processing the remaining payouts.
-                _logger.LogError(
-                    ex, "Withdrawal {RequestId} was paid but could not be recorded", request.Id);
+                // The ones already taken still have to be sent, or they would be left halfway.
+                _logger.LogError(ex, "Withdrawal {RequestId} could not be prepared", request.Id);
+                problem = "no se pudo procesar. Recarga la lista para ver cómo quedó.";
             }
+
+            if (payout is not null) payouts.Add(payout);
+            else result[Name(request.Id)] = new WithdrawalInfo { Error = problem };
+        }
+
+        return payouts;
+    }
+
+    /// <summary>Null when it is not known whether the money left.</summary>
+    private async Task<CoinPaymentWithdrawalResponse?> SendAsync(List<WithdrawalPayout> payouts)
+    {
+        try
+        {
+            return await _adapter.CreateMassWithdrawal(payouts.Select(payout => new CoinPaymentMassWithdrawalRequest
+            {
+                // The account is charged the full amount; the tax is only withheld from what is sent.
+                Amount = payout.Amount - Constants.CoinPaymentTax,
+                Address = payout.Address,
+                Currency = Constants.CoinPaymentsBnbCurrency
+            }));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "It is not known whether {Count} withdrawals left CoinPayments", payouts.Count);
+            return null;
         }
     }
 
-    private async Task RecordWithdrawal(
-        CoinPaymentsWithdrawalRequest request, string address, long brandId, string? adminUserName)
+    private async Task<WithdrawalInfo> CloseAsync(
+        WithdrawalPayout payout, CoinPaymentWithdrawalResponse? response, int position, string? adminUserName)
     {
-        var user = await _accountAdapter.GetUserInfo(request.AffiliateId, brandId);
-        var userName = user?.UserName ?? "unknown";
-        var now = DateTime.UtcNow;
+        // The adapter names them wd1..wdN in the order it was given.
+        var answer = response is null ? null
+            : response.Result is null ? new WithdrawalInfo { Error = response.Error }
+            : response.Result.GetValueOrDefault($"wd{position + 1}");
 
-        await _unitOfWork.BeginTransactionAsync();
+        if (answer?.Error is null)
+        {
+            _logger.LogError("It is not known whether the withdrawal {RequestId} left CoinPayments", payout.RequestId);
+            return new WithdrawalInfo { Error = WithdrawalPayouts.Unconfirmed };
+        }
 
         try
         {
-            // Sequential writes: both repositories share the scoped DbContext and cannot be
-            // awaited concurrently.
-            await _walletRepository.CreateWalletAsync(new WalletModel
-            {
-                AffiliateId = request.AffiliateId,
-                UserId = Constants.AdminUserId,
-                Credit = Constants.EmptyValue,
-                // The full amount is debited; the flat tax is only withheld from what is sent out.
-                Debit = request.Amount,
-                Deferred = Constants.EmptyValue,
-                Status = true,
-                Concept = Constants.SendFundsConcept,
-                Support = 1,
-                Date = now,
-                Compression = true,
-                Detail = CoinPaymentsConstants.WithdrawalDetail,
-                CreatedAt = now,
-                UpdatedAt = now,
-                AffiliateUserName = userName,
-                AdminUserName = adminUserName,
-                ConceptType = nameof(WalletConceptType.balance_transfer),
-                BrandId = brandId
-            });
+            if (string.Equals(answer.Error, CoinPaymentsConstants.SuccessError, StringComparison.OrdinalIgnoreCase))
+                return await _payouts.TryRecordAsync(
+                    payout, adminUserName, CoinPaymentsConstants.WithdrawalDetail,
+                    $"MassWithdrawal - ConPayments - {payout.Address}")
+                    ? answer
+                    : new WithdrawalInfo { Error = WithdrawalPayouts.NotRecorded };
 
-            await _walletWithdrawalRepository.CreateWalletWithdrawalAsync(new WalletsWithdrawal
-            {
-                AffiliateId = request.AffiliateId,
-                AffiliateUserName = userName,
-                Amount = request.Amount,
-                IsProcessed = true,
-                Observation = $"{Constants.SendFundsConcept} {request.Id}",
-                AdminObservation = $"MassWithdrawal - ConPayments - {address}",
-                Date = now,
-                ResponseDate = now,
-                RetentionPercentage = Constants.EmptyValue,
-                Status = true,
-                CreatedAt = now,
-                UpdatedAt = now
-            });
-
-            var walletRequest = await _walletRequestRepository.GetByIdAsync((int)request.Id);
-            if (walletRequest is not null)
-            {
-                walletRequest.Status = (short)WithdrawalStatus.Completed;
-                walletRequest.UpdatedAt = now;
-                await _walletRequestRepository.UpdateWalletRequestsAsync(walletRequest);
-            }
-
-            await _unitOfWork.CommitAsync();
+            _logger.LogWarning("CoinPayments refused the withdrawal {RequestId}: {Error}", payout.RequestId, answer.Error);
+            await _payouts.GiveBackAsync(payout);
         }
-        catch
+        catch (Exception ex)
         {
-            await _unitOfWork.RollbackAsync();
-            throw;
+            _logger.LogError(ex, "Withdrawal {RequestId} was refused but could not be given back", payout.RequestId);
         }
 
-        await _cacheService.InvalidateBalanceAsync(request.AffiliateId);
+        return answer;
     }
 
-    private static int? ParseWithdrawalIndex(string key)
-        => key.StartsWith("wd", StringComparison.OrdinalIgnoreCase)
-           && int.TryParse(key.AsSpan(2), out var number)
-           && number > 0
-            ? number - 1
-            : null;
+    private static string Name(long requestId) => $"Solicitud {requestId}";
 }

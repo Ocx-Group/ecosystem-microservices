@@ -23,6 +23,7 @@ public class AdministrativePaymentHandler : IRequestHandler<AdministrativePaymen
     private readonly ITenantContext _tenantContext;
     private readonly ILogger<AdministrativePaymentHandler> _logger;
     private readonly IConfigurationAdapter _configurationAdapter;
+    private readonly IOperationLock _operationLock;
 
     public AdministrativePaymentHandler(
         IWalletRequestRepository walletRequestRepository,
@@ -30,6 +31,7 @@ public class AdministrativePaymentHandler : IRequestHandler<AdministrativePaymen
         ICacheService cacheService,
         ITenantContext tenantContext,
         IConfigurationAdapter configurationAdapter,
+        IOperationLock operationLock,
         ILogger<AdministrativePaymentHandler> logger)
     {
         _walletRequestRepository = walletRequestRepository;
@@ -37,6 +39,7 @@ public class AdministrativePaymentHandler : IRequestHandler<AdministrativePaymen
         _cacheService = cacheService;
         _tenantContext = tenantContext;
         _configurationAdapter = configurationAdapter;
+        _operationLock = operationLock;
         _logger = logger;
     }
 
@@ -54,12 +57,18 @@ public class AdministrativePaymentHandler : IRequestHandler<AdministrativePaymen
         if (requestIds.Length == 0)
             return ResultResponse<int>.Fail("No se proporcionaron IDs de solicitudes");
 
-        var requests = await _walletRequestRepository.GetWalletRequestsByIds(requestIds.ToList());
+        await using var turn = await _operationLock.AcquireAsync(OperationLockKeys.Payouts(brandId), cancellationToken);
+        var requests = (await _walletRequestRepository.GetWalletRequestsByIds(requestIds.ToList()))
+            .Where(r => r.BrandId == brandId && r.Type == nameof(WalletRequestType.withdrawal_request))
+            .ToList();
 
         if (!requests.Any())
             return ResultResponse<int>.Fail("No se encontraron solicitudes pendientes");
 
-        var nonPendingRequests = requests.Where(r => r.Status != WalletRequestStatus.pending.ToByte()).ToList();
+        // With the turn taken nobody else is paying them: one that is still "paying" was left unconfirmed.
+        var unconfirmed = requests.Where(r => r.Status == WalletRequestStatus.paying.ToByte()).Select(r => r.Id).ToList();
+        var nonPendingRequests = requests
+            .Where(r => r.Status != WalletRequestStatus.pending.ToByte() && !unconfirmed.Contains(r.Id)).ToList();
         if (nonPendingRequests.Any())
             return ResultResponse<int>.Fail(
                 $"Existen {nonPendingRequests.Count} solicitudes que no están en estado pendiente");
@@ -88,8 +97,7 @@ public class AdministrativePaymentHandler : IRequestHandler<AdministrativePaymen
 
         var adminUserName = brandConfiguration.AdminUserName;
 
-        var (success, processedCount, errorMessage) = await _walletRequestRepository
-            .ProcessAdministrativePaymentAsync(paymentRequests, brandId, adminUserName);
+        var (success, processedCount, errorMessage) = await ProcessAsync(paymentRequests, unconfirmed, brandId, adminUserName);
 
         if (!success)
             return ResultResponse<int>.Fail($"Error al procesar pagos: {errorMessage}");
@@ -98,5 +106,22 @@ public class AdministrativePaymentHandler : IRequestHandler<AdministrativePaymen
         await Task.WhenAll(affiliateIds.Select(id => _cacheService.InvalidateBalanceAsync(id)));
 
         return ResultResponse<int>.Ok(processedCount);
+    }
+
+    private async Task<(bool Success, int ProcessedCount, string? ErrorMessage)> ProcessAsync(
+        List<WalletPaymentRequest> requests, List<long> unconfirmed, long brandId, string adminUserName)
+    {
+        // The stored procedure works with pending requests.
+        foreach (var id in unconfirmed) await _walletRequestRepository.TryReturnToPendingAsync(id);
+
+        try
+        {
+            return await _walletRequestRepository.ProcessAdministrativePaymentAsync(requests, brandId, adminUserName);
+        }
+        finally
+        {
+            // Whatever it did not close stays unconfirmed, so that nobody sends it again.
+            foreach (var id in unconfirmed) await _walletRequestRepository.TryStartPayoutAsync(id);
+        }
     }
 }

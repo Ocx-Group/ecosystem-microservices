@@ -11,5 +11,5 @@ public class WithDrawalRequest
     public int AffiliateId { get; set; }
     
     [JsonProperty("amount")] 
-    public int Amount { get; set; }
+    public decimal Amount { get; set; }
 }

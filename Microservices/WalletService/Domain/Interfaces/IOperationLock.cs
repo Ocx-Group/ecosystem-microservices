@@ -14,4 +14,7 @@ public interface IOperationLock
 public static class OperationLockKeys
 {
     public static string Balance(int affiliateId, long brandId) => $"balance:{brandId}:{affiliateId}";
+
+    /// <summary>Withdrawals of a brand are paid by one administrator at a time.</summary>
+    public static string Payouts(long brandId) => $"payouts:{brandId}";
 }

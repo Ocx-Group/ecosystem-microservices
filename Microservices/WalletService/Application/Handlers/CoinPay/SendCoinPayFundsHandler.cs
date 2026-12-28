@@ -1,56 +1,39 @@
 using System.Net;
-using Ecosystem.Domain.Core.Caching;
 using Ecosystem.Domain.Core.MultiTenancy;
 using Ecosystem.WalletService.Application.Adapters;
 using Ecosystem.WalletService.Application.Commands.CoinPay;
-using Ecosystem.WalletService.Application.Extensions;
+using Ecosystem.WalletService.Application.Services;
 using Ecosystem.WalletService.Domain.Constants;
 using Ecosystem.WalletService.Domain.DTOs.CoinPayDto;
-using Ecosystem.WalletService.Domain.Enums;
 using Ecosystem.WalletService.Domain.Interfaces;
-using Ecosystem.WalletService.Domain.Models;
 using Ecosystem.WalletService.Domain.Requests.CoinPayRequest;
 using Ecosystem.WalletService.Domain.Responses;
 using MediatR;
 using Microsoft.Extensions.Logging;
-// Disambiguates from the Ecosystem.WalletService.Application.*.Wallet namespaces.
-using WalletModel = Ecosystem.WalletService.Domain.Models.Wallet;
 
 namespace Ecosystem.WalletService.Application.Handlers.CoinPay;
 
 public class SendCoinPayFundsHandler : IRequestHandler<SendCoinPayFundsCommand, SendFundsDto>
 {
     private readonly ICoinPayAdapter _coinPayAdapter;
-    private readonly IAccountServiceAdapter _accountAdapter;
     private readonly IConfigurationAdapter _configurationAdapter;
-    private readonly IWalletRepository _walletRepository;
-    private readonly IWalletWithDrawalRepository _walletWithdrawalRepository;
-    private readonly IWalletRequestRepository _walletRequestRepository;
-    private readonly ICacheService _cacheService;
-    private readonly IUnitOfWork _unitOfWork;
+    private readonly IWithdrawalPayouts _payouts;
+    private readonly IOperationLock _operationLock;
     private readonly ITenantContext _tenantContext;
     private readonly ILogger<SendCoinPayFundsHandler> _logger;
 
     public SendCoinPayFundsHandler(
         ICoinPayAdapter coinPayAdapter,
-        IAccountServiceAdapter accountAdapter,
         IConfigurationAdapter configurationAdapter,
-        IWalletRepository walletRepository,
-        IWalletWithDrawalRepository walletWithdrawalRepository,
-        IWalletRequestRepository walletRequestRepository,
-        ICacheService cacheService,
-        IUnitOfWork unitOfWork,
+        IWithdrawalPayouts payouts,
+        IOperationLock operationLock,
         ITenantContext tenantContext,
         ILogger<SendCoinPayFundsHandler> logger)
     {
         _coinPayAdapter = coinPayAdapter;
-        _accountAdapter = accountAdapter;
         _configurationAdapter = configurationAdapter;
-        _walletRepository = walletRepository;
-        _walletWithdrawalRepository = walletWithdrawalRepository;
-        _walletRequestRepository = walletRequestRepository;
-        _cacheService = cacheService;
-        _unitOfWork = unitOfWork;
+        _payouts = payouts;
+        _operationLock = operationLock;
         _tenantContext = tenantContext;
         _logger = logger;
     }
@@ -63,173 +46,92 @@ public class SendCoinPayFundsHandler : IRequestHandler<SendCoinPayFundsCommand, 
             return result;
 
         var brandId = _tenantContext.TenantId;
+        await using var turn = await _operationLock.AcquireAsync(OperationLockKeys.Payouts(brandId), cancellationToken);
         var brandConfig = await _configurationAdapter.GetBrandConfiguration(brandId, cancellationToken);
-        var successfulIds = new List<long>();
+        var canContinue = true;
 
+        // From here on it is not cancelled: somebody closing the page must not leave a payment halfway.
         foreach (var request in command.Requests)
         {
+            if (!canContinue)
+            {
+                result.FailedResponses.Add(Failed(request, "no se intentó, porque el anterior no se pudo registrar."));
+                continue;
+            }
+
             try
             {
-                var response = await ProcessWithdrawal(request, brandId, brandConfig?.AdminUserName);
-
-                if (response.StatusCode == Constants.SuccessStatusCode)
-                {
-                    result.SuccessfulResponses.Add(response);
-                    successfulIds.Add(request.Id);
-                }
-                else
-                {
-                    result.FailedResponses.Add(response);
-                }
+                (var response, canContinue) = await PayAsync(request, brandConfig?.AdminUserName);
+                (response.StatusCode == Constants.SuccessStatusCode && canContinue
+                    ? result.SuccessfulResponses
+                    : result.FailedResponses).Add(response);
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Withdrawal {RequestId} could not be processed", request.Id);
-                result.FailedResponses.Add(new SendFundsResponse
-                {
-                    StatusCode = (int)HttpStatusCode.InternalServerError,
-                    Message = "Failed to send funds"
-                });
+                result.FailedResponses.Add(Failed(request, "no se pudo procesar. Recarga la lista para ver cómo quedó."));
             }
         }
-
-        if (successfulIds.Count > 0)
-            await MarkWithdrawalsCompleted(successfulIds);
 
         return result;
     }
 
-    private async Task<SendFundsResponse> ProcessWithdrawal(
-        WithDrawalRequest request, long brandId, string? adminUserName)
+    /// <summary>The second value is false when nothing else should be sent.</summary>
+    private async Task<(SendFundsResponse Response, bool CanContinue)> PayAsync(
+        WithDrawalRequest request, string? adminUserName)
     {
-        var user = await _accountAdapter.GetUserInfo(request.AffiliateId, brandId);
-        if (user?.UserName is null)
-        {
-            _logger.LogWarning("No account found for affiliate {AffiliateId}", request.AffiliateId);
-            return new SendFundsResponse { StatusCode = (int)HttpStatusCode.NotFound, Message = "User not found" };
-        }
+        if (request.Amount != decimal.Truncate(request.Amount))
+            return (Failed(request, "CoinPay solo envía montos sin decimales."), true);
 
-        var addresses = await _accountAdapter.GetAffiliateBtcByAffiliateId(request.AffiliateId, brandId);
-        var payoutAddress = addresses?.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.Address));
+        var (payout, problem) = await _payouts.TakeAsync(request.Id, request.AffiliateId, request.Amount);
+        if (payout is null)
+            return (Failed(request, problem!), true);
 
-        if (payoutAddress is null)
-        {
-            _logger.LogWarning("No payout address on file for affiliate {AffiliateId}", request.AffiliateId);
-            return new SendFundsResponse
-            {
-                StatusCode = (int)HttpStatusCode.BadRequest,
-                Message = "No valid address found"
-            };
-        }
+        var response = await SendAsync(payout);
 
-        var sendFundsRequest = new SendFundRequest
-        {
-            IdCurrency = Constants.UsdtIdCurrency,
-            IdNetwork = brandId == 1 ? Constants.UsdtIdNetwork : Constants.BnbIdNetwork,
-            Address = payoutAddress.Address,
-            Amount = request.Amount,
-            Details = Constants.SendFundsConcept,
-            AmountPlusFee = false
-        };
+        if (response is null)
+            return (Failed(request, WithdrawalPayouts.Unconfirmed), true);
 
-        var response = await _coinPayAdapter.SendFunds(sendFundsRequest);
-
-        if (response is not { StatusCode: Constants.SuccessStatusCode })
+        if (response.StatusCode != Constants.SuccessStatusCode)
         {
             _logger.LogWarning(
-                "CoinPay refused the withdrawal for affiliate {AffiliateId} with status {StatusCode}",
-                request.AffiliateId, response?.StatusCode);
-
-            return response ?? new SendFundsResponse
-            {
-                StatusCode = (int)HttpStatusCode.BadGateway,
-                Message = "Failed to send funds"
-            };
+                "CoinPay refused the withdrawal {RequestId} with status {StatusCode}", request.Id, response.StatusCode);
+            await _payouts.GiveBackAsync(payout);
+            response.Message = Describe(request, $"CoinPay no lo envió. {response.Message}");
+            return (response, true);
         }
 
-        // Funds have already left CoinPay, so the local bookkeeping must not be skipped:
-        // it is committed as one unit and rethrown loudly if it fails.
-        await RecordWithdrawal(request, user, sendFundsRequest, response, brandId, adminUserName);
-
-        return response;
+        return await _payouts.TryRecordAsync(
+            payout, adminUserName, CoinPayConstants.WithdrawalDetail,
+            $"{response.Data?.IdTransaction} - {response.Data?.Address ?? "No Address"}")
+            ? (response, true)
+            : (Failed(request, WithdrawalPayouts.NotRecorded), false);
     }
 
-    private async Task RecordWithdrawal(
-        WithDrawalRequest request,
-        UserInfoResponse user,
-        SendFundRequest sendFundsRequest,
-        SendFundsResponse response,
-        long brandId,
-        string? adminUserName)
+    /// <summary>Null when it is not known whether the money left.</summary>
+    private async Task<SendFundsResponse?> SendAsync(WithdrawalPayout payout)
     {
-        var now = DateTime.UtcNow;
-
-        await _unitOfWork.BeginTransactionAsync();
-
         try
         {
-            // Sequential writes: both repositories share the scoped DbContext and cannot
-            // be awaited concurrently.
-            await _walletRepository.CreateWalletAsync(new WalletModel
+            return await _coinPayAdapter.SendFunds(new SendFundRequest
             {
-                AffiliateId = request.AffiliateId,
-                UserId = 1,
-                Credit = Constants.EmptyValue,
-                Debit = request.Amount,
-                Deferred = Constants.EmptyValue,
-                Status = true,
-                Concept = Constants.SendFundsConcept,
-                Support = 1,
-                Date = now,
-                Compression = true,
-                Detail = CoinPayConstants.WithdrawalDetail,
-                CreatedAt = now,
-                UpdatedAt = now,
-                AffiliateUserName = user.UserName,
-                AdminUserName = adminUserName,
-                ConceptType = nameof(WalletConceptType.balance_transfer),
-                BrandId = brandId
+                IdCurrency = Constants.UsdtIdCurrency,
+                IdNetwork = payout.BrandId == 1 ? Constants.UsdtIdNetwork : Constants.BnbIdNetwork,
+                Address = payout.Address,
+                Amount = (int)decimal.Round(payout.Amount),
+                Details = Constants.SendFundsConcept,
+                AmountPlusFee = false
             });
-
-            await _walletWithdrawalRepository.CreateWalletWithdrawalAsync(new WalletsWithdrawal
-            {
-                AffiliateId = request.AffiliateId,
-                AffiliateUserName = user.UserName,
-                Amount = sendFundsRequest.Amount,
-                IsProcessed = true,
-                Observation = $"{Constants.SendFundsConcept} {request.Id}",
-                AdminObservation = $"{response.Data?.IdTransaction} - {response.Data?.Address ?? "No Address"}",
-                Date = now,
-                ResponseDate = now,
-                RetentionPercentage = Constants.EmptyValue,
-                Status = true,
-                CreatedAt = now,
-                UpdatedAt = now
-            });
-
-            await _unitOfWork.CommitAsync();
         }
-        catch
+        catch (Exception ex)
         {
-            await _unitOfWork.RollbackAsync();
-            throw;
+            _logger.LogError(ex, "It is not known whether the withdrawal {RequestId} left CoinPay", payout.RequestId);
+            return null;
         }
-
-        await _cacheService.InvalidateBalanceAsync(request.AffiliateId);
     }
 
-    private async Task MarkWithdrawalsCompleted(List<long> successfulIds)
-    {
-        var withdrawals = await _walletRequestRepository.GetWalletRequestsByIds(successfulIds);
+    private static SendFundsResponse Failed(WithDrawalRequest request, string problem)
+        => new() { StatusCode = (int)HttpStatusCode.Conflict, Message = Describe(request, problem) };
 
-        foreach (var withdrawal in withdrawals)
-        {
-            withdrawal.Status = (short)WithdrawalStatus.Completed;
-            withdrawal.UpdatedAt = DateTime.UtcNow;
-        }
-
-        await _walletRequestRepository.UpdateBulkWalletRequestsAsync(withdrawals);
-
-        _logger.LogInformation("Marked {Count} withdrawal requests as completed", withdrawals.Count);
-    }
+    private static string Describe(WithDrawalRequest request, string problem) => $"Solicitud {request.Id}: {problem}";
 }

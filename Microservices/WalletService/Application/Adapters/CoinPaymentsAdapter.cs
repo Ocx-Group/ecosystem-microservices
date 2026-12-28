@@ -117,7 +117,34 @@ public class CoinPaymentsAdapter : CoinPaymentsBaseAdapter, ICoinPaymentsAdapter
         }
 
         var response = await CallApi(CoinPaymentsRoutes.CreateMassWithdrawalCommand, parms);
-        return Deserialize<CoinPaymentWithdrawalResponse>(response, nameof(CreateMassWithdrawal));
+        if (ProviderAnswers.IsRefusal(response.StatusCode))
+            return new CoinPaymentWithdrawalResponse { Error = $"HTTP {(int)response.StatusCode}" };
+
+        // When it refuses the whole order the result is an empty list, which is not a dictionary.
+        return ReadError(response) is { } error
+            ? new CoinPaymentWithdrawalResponse { Error = error }
+            : Deserialize<CoinPaymentWithdrawalResponse>(response, nameof(CreateMassWithdrawal));
+    }
+
+    /// <summary>Null unless CoinPayments says that something is wrong.</summary>
+    private static string? ReadError(IRestResponse response)
+    {
+        if (!response.IsSuccessful || string.IsNullOrWhiteSpace(response.Content)) return null;
+
+        try
+        {
+            using var body = JsonDocument.Parse(response.Content);
+            return body.RootElement.ValueKind == JsonValueKind.Object
+                   && body.RootElement.TryGetProperty("error", out var error)
+                   && error.ValueKind == JsonValueKind.String
+                   && !string.Equals(error.GetString(), CoinPaymentsConstants.SuccessError, StringComparison.OrdinalIgnoreCase)
+                ? error.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static void AddOptional(SortedList<string, string> parms, string key, string? value)

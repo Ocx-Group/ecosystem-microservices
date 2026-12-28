@@ -41,6 +41,7 @@ public sealed class SpendingTests
     private decimal _requested;
     private int _channels;
     private int? _panelUser;
+    private Action? _onRead;
 
     // ---- What an account can spend
 
@@ -54,6 +55,16 @@ public sealed class SpendingTests
         _requested = requested;
 
         Assert.Equal(spendable, await Balance().GetSpendableBalance(9, 1));
+    }
+
+    /// <summary>When a withdrawal is paid, the balance and what is requested go down together.</summary>
+    [Fact]
+    public async Task Balance_WhileAWithdrawalIsPaid_IsNotCountedTwice()
+    {
+        _requested = 100;
+        _onRead = () => (_balance, _requested, _onRead) = (0, 0, null);
+
+        Assert.True(await Balance().GetSpendableBalance(9, 1) <= 0);
     }
 
     [Theory]
@@ -306,9 +317,10 @@ public sealed class SpendingTests
     }
 
     /// <summary>Slow enough for the others to arrive between the question and the charge.</summary>
-    private static async Task<decimal> ReadAsync(Func<decimal> read)
+    private async Task<decimal> ReadAsync(Func<decimal> read)
     {
         var value = read();
+        _onRead?.Invoke();
         await Task.Delay(5);
         return value;
     }

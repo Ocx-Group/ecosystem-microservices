@@ -78,6 +78,7 @@ public static class IoCExtension
         services.AddScoped<IDebitTransactionBuilder, DebitTransactionBuilder>();
         services.AddScoped<IBalanceValidationService, BalanceValidationService>();
         services.AddScoped<ICoinPaymentsNoticeVerifier, CoinPaymentsNoticeVerifier>();
+        services.AddScoped<IWithdrawalPayouts, WithdrawalPayouts>();
         services.AddScoped<IPaymentNotificationService, PaymentNotificationService>();
         services.AddScoped<IMembershipBonusService, MembershipBonusService>();
         services.AddScoped<IPurchaseBonusService, PurchaseBonusService>();

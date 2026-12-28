@@ -41,11 +41,23 @@ public class BalanceValidationService : IBalanceValidationService
 
     public async Task<decimal> GetSpendableBalance(int affiliateId, long brandId)
     {
-        var balance = await _walletRepository.GetAvailableBalanceByAffiliateId(affiliateId, brandId);
-        var reverse = await _walletRepository.GetReverseBalanceByAffiliateId(affiliateId, brandId) ?? 0;
+        // Read first: if a withdrawal is paid in between, it is seen in both places and never in neither.
         var requested = await _walletRequestRepository.GetTotalWalletRequestAmountByAffiliateId(affiliateId, brandId);
 
         // Negative requests were accepted for a while. They must not give anything back.
-        return balance - reverse - Math.Max(requested, 0);
+        return await GetBalance(affiliateId, brandId) - Math.Max(requested, 0);
+    }
+
+    public async Task<decimal> GetPayableBalance(int affiliateId, long brandId)
+    {
+        var beingPaid = await _walletRequestRepository.GetTotalBeingPaidAsync(affiliateId, brandId);
+        return await GetBalance(affiliateId, brandId) - beingPaid;
+    }
+
+    private async Task<decimal> GetBalance(int affiliateId, long brandId)
+    {
+        var balance = await _walletRepository.GetAvailableBalanceByAffiliateId(affiliateId, brandId);
+        var reverse = await _walletRepository.GetReverseBalanceByAffiliateId(affiliateId, brandId) ?? 0;
+        return balance - reverse;
     }
 }

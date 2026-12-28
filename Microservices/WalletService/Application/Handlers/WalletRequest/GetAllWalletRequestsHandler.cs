@@ -1,7 +1,9 @@
 using AutoMapper;
 using Ecosystem.WalletService.Application.Queries.WalletRequest;
 using Ecosystem.WalletService.Domain.DTOs.WalletRequestDto;
+using Ecosystem.WalletService.Domain.Enums;
 using Ecosystem.WalletService.Domain.Interfaces;
+using Ecosystem.WalletService.Domain.Models;
 using Ecosystem.Domain.Core.MultiTenancy;
 using MediatR;
 using Microsoft.Extensions.Logging;
@@ -30,6 +32,14 @@ public class GetAllWalletRequestsHandler : IRequestHandler<GetAllWalletRequestsQ
     public async Task<IEnumerable<WalletRequestDto>> Handle(GetAllWalletRequestsQuery request, CancellationToken cancellationToken)
     {
         var response = await _walletRequestRepository.GetAllWalletsRequests(_tenantContext.TenantId);
-        return _mapper.Map<IEnumerable<WalletRequestDto>>(response);
+        return response.Select(ToDto).ToList();
+    }
+
+    private WalletRequestDto ToDto(WalletsRequest request)
+    {
+        var dto = _mapper.Map<WalletRequestDto>(request);
+        if (request.Status == (short)WalletRequestStatus.paying)
+            dto.Concept = $"[ENVÍO SIN CONFIRMAR] {dto.Concept}";
+        return dto;
     }
 }

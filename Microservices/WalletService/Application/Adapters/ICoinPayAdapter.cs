@@ -15,6 +15,7 @@ public interface ICoinPayAdapter
     /// <summary>What CoinPay knows about a payment. Null when it cannot be read or CoinPay does not know it.</summary>
     Task<CoinPayPayment?> GetPayment(int transactionId);
 
+    /// <summary>Null when it is not known whether the money left. A refusal is never null.</summary>
     Task<SendFundsResponse?> SendFunds(SendFundRequest request);
     Task<bool> VerifyTransactionSignature(SignatureParamsRequest request);
 }

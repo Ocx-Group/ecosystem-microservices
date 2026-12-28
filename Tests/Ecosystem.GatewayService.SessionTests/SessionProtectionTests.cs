@@ -507,7 +507,7 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
     {
         foreach (var (method, path, session, panelUser) in new[]
                  {
-                     ("POST", "/api/v1/wallet/createCreditAdmin", SessionTokens.Admin(), "1"),
+                     ("POST", "/api/v1/wallet/createCreditAdmin", SessionTokens.Admin(), "9"),
                      ("POST", "/api/v1/wallet/payWithMyBalance", SessionTokens.Affiliate(), ""),
                      ("POST", "/api/v1/auth/login", null, ""),
                  })

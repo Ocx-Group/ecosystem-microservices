@@ -18,6 +18,18 @@ public interface IWalletRequestRepository
     Task<WalletsRequest> UpdateWalletRequestsAsync(WalletsRequest requests);
     Task<decimal?> GetTotalWithdrawnByAffiliateId(long affiliateId);
     Task<WalletsRequest?> GetByIdAsync(int id);
+
+    /// <summary>Takes a pending request to pay it. Only one caller gets it.</summary>
+    Task<bool> TryStartPayoutAsync(long id);
+
+    /// <summary>Gives back a request that was taken and not paid.</summary>
+    Task<bool> TryReturnToPendingAsync(long id);
+
+    Task MarkAsPaidAsync(long id);
+
+    /// <summary>What was handed over to a provider and is not charged yet.</summary>
+    Task<decimal> GetTotalBeingPaidAsync(int affiliateId, long brandId);
+
     Task<(bool Success, int ProcessedCount, string? ErrorMessage)> ProcessAdministrativePaymentAsync(List<WalletPaymentRequest> requests,
         long brandId, string adminUserName);
 }

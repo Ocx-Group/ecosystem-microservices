@@ -20,4 +20,7 @@ public interface IBalanceValidationService
     /// already asked to withdraw. Read from the database, never from the cache.
     /// </summary>
     Task<decimal> GetSpendableBalance(int affiliateId, long brandId);
+
+    /// <summary>What there is to pay a withdrawal that is already requested.</summary>
+    Task<decimal> GetPayableBalance(int affiliateId, long brandId);
 }

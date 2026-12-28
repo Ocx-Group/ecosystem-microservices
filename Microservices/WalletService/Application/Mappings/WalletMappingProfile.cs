@@ -19,10 +19,12 @@ using Ecosystem.WalletService.Domain.DTOs.ResultEcoPoolLevelsDto;
 using Ecosystem.WalletService.Domain.DTOs.ResultsEcoPoolDto;
 using Ecosystem.WalletService.Domain.DTOs.WalletHistoryDto;
 using Ecosystem.WalletService.Domain.DTOs.WalletPeriodDto;
+using Ecosystem.WalletService.Domain.DTOs.WalletRequestDto;
 using Ecosystem.WalletService.Domain.DTOs.WalletRetentionConfigDto;
 using Ecosystem.WalletService.Domain.DTOs.WalletDto;
 using Ecosystem.WalletService.Domain.DTOs.WalletWaitDto;
 using Ecosystem.WalletService.Domain.DTOs.WalletWithDrawalDto;
+using Ecosystem.WalletService.Domain.Enums;
 using Ecosystem.WalletService.Domain.Models;
 using Ecosystem.WalletService.Domain.Requests.PagaditoRequest;
 using Ecosystem.WalletService.Domain.Requests.CoinPayRequest;
@@ -35,6 +37,10 @@ public class WalletMappingProfile : Profile
     public WalletMappingProfile()
     {
         // Entity -> DTO
+        // The webs only know the first three statuses, and one that is being paid is still open.
+        CreateMap<WalletsRequest, WalletRequestDto>()
+            .ForMember(d => d.Status, o => o.MapFrom(s =>
+                s.Status == (short)WalletRequestStatus.paying ? (short)WalletRequestStatus.pending : s.Status));
         CreateMap<WalletsWithdrawal, WalletWithDrawalDto>();
         CreateMap<WalletsWait, WalletWaitDto>();
         CreateMap<WalletsRetentionsConfig, WalletRetentionConfigDto>();

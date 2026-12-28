@@ -57,6 +57,9 @@ public abstract class CoinPayBaseAdapter
         return Convert.ToHexString(hashBytes).ToLowerInvariant();
     }
 
+    /// <summary>The provider keeps the token, so the next call does not sign in again.</summary>
+    protected async Task<bool> SignIn() => await _tokenProvider.GetTokenAsync() is not null;
+
     protected async Task<IRestResponse> Get(string path, Dictionary<string, string>? queryParams = null)
     {
         if (queryParams is { Count: > 0 })
