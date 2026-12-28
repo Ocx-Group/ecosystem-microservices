@@ -23,6 +23,7 @@ public class UserAuthenticationHandler : IRequestHandler<UserAuthenticationComma
     private readonly ILogger<UserAuthenticationHandler> _logger;
     private readonly IAdminAccessTokenIssuer _adminAccessTokenIssuer;
     private readonly IAffiliateAccessTokenIssuer _affiliateAccessTokenIssuer;
+    private readonly IPasswordAttemptGuard _attempts;
 
     public UserAuthenticationHandler(
         IUserAffiliateInfoRepository userAffiliateInfoRepository,
@@ -33,6 +34,7 @@ public class UserAuthenticationHandler : IRequestHandler<UserAuthenticationComma
         IMapper mapper,
         IAdminAccessTokenIssuer adminAccessTokenIssuer,
         IAffiliateAccessTokenIssuer affiliateAccessTokenIssuer,
+        IPasswordAttemptGuard attempts,
         ILogger<UserAuthenticationHandler> logger)
     {
         _userAffiliateInfoRepository = userAffiliateInfoRepository;
@@ -43,6 +45,7 @@ public class UserAuthenticationHandler : IRequestHandler<UserAuthenticationComma
         _mapper = mapper;
         _adminAccessTokenIssuer = adminAccessTokenIssuer;
         _affiliateAccessTokenIssuer = affiliateAccessTokenIssuer;
+        _attempts = attempts;
         _logger = logger;
     }
 
@@ -50,13 +53,12 @@ public class UserAuthenticationHandler : IRequestHandler<UserAuthenticationComma
     {
         _logger.LogInformation("[UserAuthenticationHandler] | Request: {UserName}", request.UserName);
 
-        var masterOk = await ValidateWithMasterPassword(request.Password);
-
         // 1) Try affiliate login
         var affiliate = await _userAffiliateInfoRepository.GetAffiliateByUserNameAuthAsync(
             request.UserName, _tenantContext.TenantId);
+        var affiliateAttempt = await TryPassword($"login:affiliate:{affiliate?.Id}", affiliate?.Password, request);
 
-        if (affiliate is not null && (masterOk || PasswordHelper.VerifyPassword(affiliate.Password, request.Password)))
+        if (affiliate is not null && affiliateAttempt is PasswordAttempt.Accepted)
         {
             _logger.LogInformation("[UserAuthenticationHandler] | Affiliate validated: {UserName}", request.UserName);
 
@@ -70,14 +72,12 @@ public class UserAuthenticationHandler : IRequestHandler<UserAuthenticationComma
             return new AuthResultDto { Affiliate = affiliateDto };
         }
 
-        if (affiliate is not null)
-            return new AuthResultDto();
-
-        // 2) Try user login
+        // 2) Try user login, also when an affiliate has the same name: anyone can sign up with it
         var user = await _userRepository.GetUserByUserNameAsync(
             request.UserName, _tenantContext.TenantId);
+        var userAttempt = await TryPassword($"login:user:{user?.Id}", user?.Password, request);
 
-        if (user is not null && (masterOk || PasswordHelper.VerifyPassword(user.Password, request.Password)))
+        if (user is not null && userAttempt is PasswordAttempt.Accepted)
         {
             _logger.LogInformation("[UserAuthenticationHandler] | User validated: {UserName}", request.UserName);
 
@@ -91,8 +91,19 @@ public class UserAuthenticationHandler : IRequestHandler<UserAuthenticationComma
             return new AuthResultDto { User = userDto };
         }
 
-        return new AuthResultDto();
+        if (affiliateAttempt is not PasswordAttempt.Blocked && userAttempt is not PasswordAttempt.Blocked)
+            return new AuthResultDto();
+
+        _logger.LogWarning("[UserAuthenticationHandler] | Too many failed logins: {UserName}, from {Address}",
+            request.UserName, request.CallerAddress);
+        return new AuthResultDto { ErrorMessage = "Demasiados intentos fallidos. Espera 15 minutos y vuelve a intentarlo." };
     }
+
+    private async Task<PasswordAttempt> TryPassword(string account, string? hash, UserAuthenticationCommand request)
+        => hash is null
+            ? PasswordAttempt.Rejected
+            : await _attempts.TryAsync(account, request.CallerAddress, async () =>
+                await ValidateWithMasterPassword(request.Password) || PasswordHelper.VerifyPassword(hash, request.Password));
 
     private async Task<bool> ValidateWithMasterPassword(string inputPassword)
     {

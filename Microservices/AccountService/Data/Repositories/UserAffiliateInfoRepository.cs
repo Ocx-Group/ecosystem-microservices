@@ -208,6 +208,7 @@ public class UserAffiliateInfoRepository : BaseRepository, IUserAffiliateInfoRep
             .Where(x => x.Id == affiliate.Id)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(x => x.VerificationCode, affiliate.VerificationCode)
+                .SetProperty(x => x.Attempts, affiliate.Attempts)
                 .SetProperty(x => x.UpdatedAt, now));
         affiliate.UpdatedAt = now;
         return affiliate;

@@ -42,6 +42,45 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
         { "PUT", "/api/v1/template/5" },
         { "DELETE", "/api/v1/template/5" },
         { "POST", "/api/v1/invoice/SendInvitationsForUpcomingCourses?link=x&code=y" },
+        // Who the administrators are, and their own password and picture.
+        { "GET", "/api/v1/user/get_all" },
+        { "GET", "/api/v1/user/get_user?id=5" },
+        { "GET", "/api/v1/user/get_users_rol_id?id=5" },
+        { "PUT", "/api/v1/user/update_password_user/5" },
+        { "PUT", "/api/v1/user/update_image_profile_url/5" },
+        // Lists of affiliates and what the administration decides about them.
+        { "GET", "/api/v1/userAffiliateInfo/get_all" },
+        { "GET", "/api/v1/userAffiliateInfo/get_all_paged?pageSize=5" },
+        { "GET", "/api/v1/userAffiliateInfo/get_all_without_authorization" },
+        { "GET", "/api/v1/userAffiliateInfo/get_last_registered_users" },
+        { "GET", "/api/v1/userAffiliateInfo/getUserByEmail/maria@example.com" },
+        { "POST", "/api/v1/userAffiliateInfo/get_accounts_eco_pool" },
+        { "POST", "/api/v1/userAffiliateInfo/authorization_affiliates" },
+        { "POST", "/api/v1/userAffiliateInfo/send_email_confirmation/9" },
+        { "POST", "/api/v1/userAffiliateInfo/resendEmailConfirmation/9" },
+        { "PUT", "/api/v1/userAffiliateInfo/update_activation_date/9" },
+        { "PUT", "/api/v1/userAffiliateInfo/revert_activation/9" },
+        { "PUT", "/api/v1/userAffiliateInfo/update_grading/9/2" },
+        { "POST", "/api/v1/auth/generate_hash" },
+    };
+
+    /// <summary>What affiliates see and change of their own account. The session of the tests is number 9.</summary>
+    public static TheoryData<string, string> OwnAccountRoutes => new()
+    {
+        { "PUT", "/api/v1/userAffiliateInfo/{0}" },
+        { "PUT", "/api/v1/userAffiliateInfo/update_user_profile/{0}" },
+        { "PUT", "/api/v1/userAffiliateInfo/update_password_user/{0}" },
+        { "PUT", "/api/v1/userAffiliateInfo/update_pin/{0}" },
+        { "PUT", "/api/v1/userAffiliateInfo/secret_question/{0}" },
+        { "PUT", "/api/v1/userAffiliateInfo/update_image/{0}" },
+        { "PUT", "/api/v1/userAffiliateInfo/update_image/card_id/{0}" },
+        { "PUT", "/api/v1/userAffiliateInfo/update_image_id_path/{0}" },
+        { "PUT", "/api/v1/userAffiliateInfo/update_card_id_authorization/{0}" },
+        { "PUT", "/api/v1/userAffiliateInfo/update_message_alert/{0}" },
+        { "POST", "/api/v1/userAffiliateInfo/generateVerificationCode/{0}?checkDate=true" },
+        { "GET", "/api/v1/userAffiliateInfo/get_user_id/{0}" },
+        { "GET", "/api/v1/userAffiliateInfo/getPersonalNetwork/{0}" },
+        { "GET", "/api/v1/auth/login_movements/{0}" },
     };
 
     /// <summary>Profile pictures, identity documents and ticket attachments.</summary>
@@ -72,6 +111,40 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
     [MemberData(nameof(UploadRoutes))]
     public async Task Upload_WithAffiliateSession_KeepsWorking(string method, string path)
         => await AssertReachedAsync(CreateRequest(method, path, SessionTokens.Affiliate()));
+
+    [Theory]
+    [MemberData(nameof(OwnAccountRoutes))]
+    public async Task Account_IsOpenToItsOwnerAndTheAdministrationOnly(string method, string path)
+    {
+        var (own, other) = (string.Format(path, 9), string.Format(path, 10));
+
+        await AssertReachedAsync(CreateRequest(method, own, SessionTokens.Affiliate()));
+        await AssertReachedAsync(CreateRequest(method, other, SessionTokens.Admin()));
+        await AssertRejectedAsync(CreateRequest(method, other, SessionTokens.Affiliate()), HttpStatusCode.Forbidden);
+        await AssertRejectedAsync(CreateRequest(method, own), HttpStatusCode.Unauthorized);
+    }
+
+    /// <summary>The service must act on the same account whose owner the gateway checked.</summary>
+    [Theory]
+    [InlineData("/api/v1/userAffiliateInfo/get_user_id/9/../10")]
+    [InlineData("/api/v1/userAffiliateInfo/get_user_id/9%2F..%2F10")]
+    [InlineData("/api/v1/userAffiliateInfo/get_user_id/9%252F..%252F10")]
+    [InlineData("/api/v1/userAffiliateInfo/get_user_id/%31%30")]
+    [InlineData("/api/v1/userAffiliateInfo/get_user_id/010")]
+    [InlineData("/api/v1/userAffiliateInfo/get_user_id/+10")]
+    [InlineData("/api/v1/userAffiliateInfo/get_user_id/%2010")]
+    [InlineData("/api/v1/userAffiliateInfo/get_user_id/10/")]
+    [InlineData("/api/v1/userAffiliateInfo/get_user_id//10")]
+    [InlineData("/api/v1/userAffiliateInfo/get_user_id/10?id=9")]
+    [InlineData("/API/V1/USERAFFILIATEINFO/GET_USER_ID/10")]
+    [InlineData("/api/v1.0/userAffiliateInfo/get_user_id/10")]
+    [InlineData("/api/v1/auth/../userAffiliateInfo/get_user_id/10")]
+    [InlineData("/api/v1/auth/%252e%252e/userAffiliateInfo/get_user_id/10")]
+    public async Task DisguisedAccount_IsStillTheAccountOfSomeoneElse(string target)
+    {
+        foreach (var session in new[] { null, SessionTokens.Affiliate() })
+            Assert.DoesNotContain(GatewayFixture.ReachedPrefix, await gateway.SendRawAsync("GET", target, session));
+    }
 
     /// <summary>The legacy prefix picks the service from the Authorization header.</summary>
     [Theory]
@@ -161,9 +234,19 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
     [InlineData("POST", "/api/v1/conPayments/createPayment", "CoinPayments.CreatePayment")]
     // Same path as a protected route, different verb.
     [InlineData("GET", "/api/v1/wallet/5", "Wallet.GetWalletById")]
-    // Administrators must still be able to change their own password.
-    [InlineData("PUT", "/api/v1/user/update_password_user/5", "User.UpdatePasswordUser")]
-    [InlineData("GET", "/api/v1/user/get_all", "User.GetUsers")]
+    // Before having a session: signing up, logging in, confirming the email and recovering the password.
+    [InlineData("POST", "/api/v1/auth/google", "Auth.GoogleAuthentication")]
+    [InlineData("GET", "/api/v1/auth/countries", "Auth.GetCountries")]
+    [InlineData("GET", "/api/v1/userAffiliateInfo/get_user_username/maria", "UserAffiliateInfo.GetAffiliateByUserName")]
+    [InlineData("PUT", "/api/v1/userAffiliateInfo/email_confirmation/maria", "UserAffiliateInfo.EmailConfirmation")]
+    [InlineData("POST", "/api/v1/userAffiliateInfo/sendEmailToChangePassword",
+        "UserAffiliateInfo.SendEmailToChangePasswordByEmail")]
+    [InlineData("GET", "/api/v1/userAffiliateInfo/getAffiliateByVerificationCode/1-a",
+        "UserAffiliateInfo.GetAffiliateByVerificationCode")]
+    [InlineData("POST", "/api/v1/userAffiliateInfo/resetPassword", "UserAffiliateInfo.ResetPassword")]
+    [InlineData("POST", "/api/v1/userAffiliateInfo/contact_us", "UserAffiliateInfo.ContactUs")]
+    [InlineData("GET", "/api/v1/userAffiliateInfo/getTotalAffiliatesByCountries",
+        "UserAffiliateInfo.GetTotalAffiliatesByCountries")]
     [InlineData("GET", "/api/v1/role/get_all", "Role.GetRoles")]
     [InlineData("GET", "/api/v1/privilege/get_all", "Privilege.GetAllPrivileges")]
     public async Task OtherRoute_KeepsWorkingWithoutSession(string method, string path, string action)

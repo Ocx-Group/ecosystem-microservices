@@ -128,8 +128,16 @@ public static class IoCExtension
             Application.Services.AdminAccessTokenIssuer>();
         services.AddSingleton<Application.Services.IAffiliateAccessTokenIssuer,
             Application.Services.AffiliateAccessTokenIssuer>();
+        services.AddSingleton<Application.Services.IAccessTokenReader,
+            Application.Services.AccessTokenReader>();
         services.AddScoped<Application.Services.IUploadFolderPolicy,
             Application.Services.UploadFolderPolicy>();
+        services.AddSingleton(TimeProvider.System);
+        // One for the whole process: it remembers the failed attempts between requests.
+        services.AddSingleton<Application.Services.IPasswordAttemptGuard,
+            Application.Services.PasswordAttemptGuard>();
+        services.AddScoped<Application.Services.ISecurityCodeVerifier,
+            Application.Services.SecurityCodeVerifier>();
 
         services.InjectGrpcClients(configuration);
     }

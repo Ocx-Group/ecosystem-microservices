@@ -3,6 +3,10 @@ using Newtonsoft.Json;
 
 namespace Ecosystem.AccountService.Application.DTOs;
 
+/// <remarks>
+/// Codes, PIN, secret question and Google identifier never leave the service: with them, whoever reads
+/// an answer could enter the account. The services that need the code receive it over gRPC.
+/// </remarks>
 public class UsersAffiliatesDto
 {
     [JsonProperty("id")] public int Id { get; set; }
@@ -18,8 +22,8 @@ public class UsersAffiliatesDto
     [JsonProperty("identification")] public string Identification { get; set; } = string.Empty;
     [JsonProperty("name")] public string? Name { get; set; }
     [JsonProperty("last_name")] public string? LastName { get; set; }
-    [JsonProperty("secret_question")] public string? SecretQuestion { get; set; }
-    [JsonProperty("secret_answer")] public string? SecretAnswer { get; set; }
+    [JsonIgnore] public string? SecretQuestion { get; set; }
+    [JsonIgnore] public string? SecretAnswer { get; set; }
     [JsonProperty("address")] public string? Address { get; set; }
     [JsonProperty("phone")] public string? Phone { get; set; }
     [JsonProperty("zip_code")] public string? ZipCode { get; set; }
@@ -48,7 +52,7 @@ public class UsersAffiliatesDto
     [JsonProperty("image_profile_url")] public string? ImageProfileUrl { get; set; }
     [JsonProperty("father_user")] public UsersAffiliatesDto? FatherUser { get; set; }
     [JsonProperty("father_user_level")] public UsersAffiliatesDto? FatherUserUniLevel { get; set; }
-    [JsonProperty("verification_code")] public string? VerificationCode { get; set; }
+    [JsonIgnore] public string? VerificationCode { get; set; }
     [JsonProperty("image_id_path")] public string? ImageIdPath { get; set; }
     [JsonProperty("card_id_message")] public string? CardIdMessage { get; set; }
     [JsonProperty("updated_at")] public DateTime UpdatedAt { get; set; }
@@ -59,11 +63,11 @@ public class UsersAffiliatesDto
     [JsonProperty("is_forced_complete")] public bool IsForcedComplete { get; set; }
     [JsonProperty("is_binary_evaluated")] public bool IsBinaryEvaluated { get; set; }
     [JsonProperty("external_product_id")] public int? ExternalProductId { get; set; }
-    [JsonProperty("google_auth_code")] public string? GoogleAuthCode { get; set; }
+    [JsonIgnore] public string? GoogleAuthCode { get; set; }
     [JsonProperty("is_google_auth")] public bool? IsGoogleAuth { get; set; }
     [JsonProperty("attempts")] public bool? Attempts { get; set; }
     [JsonProperty("use_pin")] public bool UsePin { get; set; }
-    [JsonProperty("security_pin")] public string? SecurityPin { get; set; }
+    [JsonIgnore] public string? SecurityPin { get; set; }
     [JsonProperty("status_activation")] public string? StatusActivation { get; set; }
     [JsonProperty("message_alert")] public byte MessageAlert { get; set; }
     [JsonProperty("active_cap")] public byte ActiveCap { get; set; }

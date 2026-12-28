@@ -1,0 +1,262 @@
+using System.Net.Http.Headers;
+using System.Reflection;
+using System.Text;
+using Asp.Versioning;
+using Ecosystem.AccountService.Api.Controllers;
+using Ecosystem.AccountService.Api.Mappings;
+using Ecosystem.AccountService.Application.Adapters;
+using Ecosystem.AccountService.Application.Services;
+using Ecosystem.AccountService.Domain.Enums;
+using Ecosystem.AccountService.Domain.Interfaces;
+using Ecosystem.AccountService.Domain.Models;
+using Ecosystem.AccountService.Infra.IoC;
+using Ecosystem.Domain.Core.Bus;
+using Ecosystem.Domain.Core.Events;
+using Ecosystem.Domain.Core.MultiTenancy;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Xunit;
+
+namespace Ecosystem.AccountService.AuthenticationTests;
+
+/// <summary>
+/// The account service over HTTP with its own dependency registration. Only the database, the
+/// outgoing mail and the clock are replaced, so these tests see what a caller would see.
+/// </summary>
+public sealed class AccountApi : IAsyncLifetime
+{
+    public const int BrandId = 7;
+    public const string Password = "Maria#2026";
+    public const string NewPassword = "Maria#2027-nueva";
+
+    private WebApplication _service = null!;
+
+    public HttpClient Client { get; } = new();
+    public Clock Clock { get; } = new();
+    public List<SendEmailEvent> Emails { get; } = [];
+    public List<AffiliatesBtc> WithdrawalAddresses { get; } = [];
+    public Table<UsersAffiliate> Affiliates { get; } = new();
+    public Table<User> Users { get; } = new();
+
+    public UsersAffiliate Maria => Affiliates.Rows.Single(row => row.Id == 9);
+
+    public async Task InitializeAsync()
+    {
+        Affiliates.Rows.Add(NewAffiliate(9, "maria", Password));
+        Affiliates.Rows.Add(NewAffiliate(10, "pedro", "Pedro#2026"));
+        Users.Rows.Add(new User
+        {
+            Id = 1, Username = "admin", Email = "admin@example.com", BrandId = BrandId, Status = true,
+            Password = Hash("Admin#2026"), Rol = new Role { Name = "Administrador" },
+        });
+
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            EnvironmentName = Environments.Production,
+            ContentRootPath = Directory.CreateTempSubdirectory("account-tests-").FullName,
+        });
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Jwt:Key"] = "unit-test-signing-key-with-at-least-32-bytes",
+            ["Jwt:Issuer"] = "Ecosystem.Tests",
+            ["Jwt:Audience"] = "Ecosystem.Tests",
+            ["ConnectionStrings:PostgreSqlConnection"] = "Host=127.0.0.1;Port=1",
+        });
+        builder.Services.AddControllers().AddNewtonsoftJson().AddApplicationPart(typeof(AuthController).Assembly);
+        builder.Services.AddApiVersioning(options =>
+        {
+            options.DefaultApiVersion = new ApiVersion(1, 0);
+            options.AssumeDefaultVersionWhenUnspecified = true;
+        }).AddMvc();
+        builder.Services.AddAccountServiceDependencies(
+            builder.Configuration, "rabbitmq://127.0.0.1", "none", "none", typeof(GrpcMappingProfile).Assembly);
+
+        // Nothing here may try to reach a broker.
+        foreach (var hosted in builder.Services
+                     .Where(service => service.ServiceType == typeof(IHostedService)
+                                       && $"{service.ImplementationType}{service.ImplementationFactory?.Method.DeclaringType}"
+                                           .Contains("MassTransit")).ToList())
+            builder.Services.Remove(hosted);
+
+        builder.Services.AddSingleton<TimeProvider>(Clock);
+        builder.Services.AddSingleton<ITenantContext>(new Brand());
+        Replace<IUserAffiliateInfoRepository>(builder.Services, AnswerAffiliates);
+        Replace<IUserRepository>(builder.Services, AnswerUsers);
+        Replace<IMasterPasswordRepository>(builder.Services, (_, _) => Task.FromResult<MasterPassword?>(null));
+        Replace<ILoginMovementsRepository>(builder.Services, (_, args) => Task.FromResult((LoginMovement)args[0]!));
+        Replace<IAffiliateBtcRepository>(builder.Services, (_, args) =>
+        {
+            WithdrawalAddresses.Add((AffiliatesBtc)args[0]!);
+            return Task.FromResult((AffiliatesBtc)args[0]!);
+        });
+        Replace<IBlockchainService>(builder.Services, (_, _) => Task.FromResult(true));
+        Replace<IConfigurationServiceAdapter>(builder.Services, (method, _) =>
+            typeof(Task).GetMethod(nameof(Task.FromResult))!
+                .MakeGenericMethod(method.ReturnType.GenericTypeArguments[0])
+                .Invoke(null, [Activator.CreateInstance(method.ReturnType.GenericTypeArguments[0])])!);
+        Replace<IEventBus>(builder.Services, (_, args) =>
+        {
+            if (args[0] is SendEmailEvent email) Emails.Add(email);
+            return Task.CompletedTask;
+        });
+
+        _service = builder.Build();
+        _service.MapControllers();
+        await _service.StartAsync();
+        Client.BaseAddress = new Uri(_service.Services.GetRequiredService<IServer>()
+            .Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+    }
+
+    public async Task DisposeAsync()
+    {
+        Client.Dispose();
+        await _service.DisposeAsync();
+    }
+
+    /// <summary>Sends the request as the webs do and returns the answer they would read.</summary>
+    public async Task<JObject> SendAsync(
+        string method, string path, object? body = null, string? sessionToken = null, string? address = null)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), "/api/v1/" + path);
+        if (body is not null)
+            request.Content = new StringContent(
+                JsonConvert.SerializeObject(body), Encoding.UTF8, new MediaTypeHeaderValue("application/json"));
+        if (sessionToken is not null) request.Headers.Add("X-Session-Token", sessionToken);
+        if (address is not null) request.Headers.Add("CF-Connecting-IP", address);
+        using var response = await Client.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, $"{method} {path}: {(int)response.StatusCode} {text}");
+        return JObject.Parse(text);
+    }
+
+    public Task<JObject> LoginAsync(string userName, string password, string? address = null)
+        => SendAsync("POST", "auth/login", new { userName, password }, address: address);
+
+    public string SessionOf(UsersAffiliate affiliate)
+        => _service.Services.GetRequiredService<IAffiliateAccessTokenIssuer>().Issue(affiliate);
+
+    public string AdminSession()
+        => _service.Services.GetRequiredService<IAdminAccessTokenIssuer>().Issue(Users.Rows.Single());
+
+    /// <summary>The code in the last mail of that kind.</summary>
+    public string MailedCode(string template)
+        => Emails.Last(email => email.TemplateKey == template).Placeholders["verificationCode"];
+
+    public static UsersAffiliate NewAffiliate(int id, string userName, string password) => new()
+    {
+        Id = id, Username = userName, Email = $"{userName}@example.com", BrandId = BrandId, Status = 1,
+        Password = Hash(password), Name = "Nombre", LastName = "Apellido", Phone = "555", Identification = "ID-77",
+        Address = "Calle 1", Sponsor = 3, SecurityPin = "pin-4321", SecretQuestion = "secret-question",
+        SecretAnswer = "secret-answer", GoogleAuthCode = $"google-{id}", ActivationDate = new DateTime(2026, 1, 2),
+        CountryNavigation = new Country { Id = 1, Name = "Panamá" },
+    };
+
+    /// <summary>Lowest cost of the algorithm: the tests check it hundreds of times.</summary>
+    private static string Hash(string password) => BCrypt.Net.BCrypt.HashPassword(password, 4);
+
+    private object AnswerAffiliates(MethodInfo method, object?[] args)
+    {
+        switch (method.Name)
+        {
+            case nameof(IUserAffiliateInfoRepository.GetAffiliateByIdAsync):
+                return Affiliates.Find(row => row.Id == (long)args[0]!);
+            case nameof(IUserAffiliateInfoRepository.FindAffiliateByIdAsync):
+                return Affiliates.Find(row => row.Id == (int)args[0]!);
+            case nameof(IUserAffiliateInfoRepository.GetAffiliateByEmailAsync):
+                return Affiliates.Find(row => row.Email == (string)args[0]!);
+            case nameof(IUserAffiliateInfoRepository.GetAffiliateByVerificationCodeAsync):
+                return Affiliates.Find(row => row.VerificationCode == (string)args[0]!);
+            case nameof(IUserAffiliateInfoRepository.GetAffiliateByUserNameAsync):
+                return Affiliates.Find(row => row.Username.Equals((string)args[0]!, StringComparison.OrdinalIgnoreCase));
+            case nameof(IUserAffiliateInfoRepository.GetAffiliateByUserNameAuthAsync):
+                return Affiliates.Find(row =>
+                    row.Status == 1 && row.Username.Equals((string)args[0]!, StringComparison.OrdinalIgnoreCase));
+            case nameof(IUserAffiliateInfoRepository.GetAffiliatesAsync):
+                return Task.FromResult(Affiliates.Rows.ToList());
+            case nameof(IUserAffiliateInfoRepository.CheckAffiliateExistenceAsync):
+                var (email, userName) = ((string)args[0]!, (string)args[1]!);
+                var emailExists = email != "" && Affiliates.Rows.Any(row => row.Email.Equals(email, StringComparison.OrdinalIgnoreCase));
+                var nameExists = userName != "" && Affiliates.Rows.Any(row => row.Username.Equals(userName, StringComparison.OrdinalIgnoreCase));
+                return Task.FromResult((emailExists, nameExists) switch
+                {
+                    (true, true) => ExistenceStatus.BothExist,
+                    (true, false) => ExistenceStatus.EmailExists,
+                    (false, true) => ExistenceStatus.UserNameExists,
+                    _ => ExistenceStatus.None,
+                });
+            case nameof(IUserAffiliateInfoRepository.UpdateAffiliateAsync):
+                var saved = (UsersAffiliate)args[0]!;
+                saved.UpdatedAt = Clock.GetLocalNow().DateTime;
+                Affiliates.Save(saved, row => row.Id == saved.Id);
+                return Task.FromResult(saved);
+            // Like the real one, it writes nothing but these columns.
+            case nameof(IUserAffiliateInfoRepository.UpdateVerificationCodeAffiliateAsync):
+                var changed = (UsersAffiliate)args[0]!;
+                var stored = Affiliates.Rows.Single(row => row.Id == changed.Id);
+                (stored.VerificationCode, stored.Attempts) = (changed.VerificationCode, changed.Attempts);
+                stored.UpdatedAt = Clock.GetLocalNow().DateTime;
+                return Task.FromResult(changed);
+            default:
+                throw new NotSupportedException(method.Name);
+        }
+    }
+
+    private object AnswerUsers(MethodInfo method, object?[] args) => method.Name switch
+    {
+        nameof(IUserRepository.GetUserByUserNameAsync) => Users.Find(row => row.Username == (string)args[0]!),
+        _ => throw new NotSupportedException(method.Name),
+    };
+
+    private static void Replace<T>(IServiceCollection services, Func<MethodInfo, object?[], object> answer)
+        where T : class
+    {
+        var proxy = DispatchProxy.Create<T, Answering>();
+        ((Answering)(object)proxy).Answer = answer;
+        services.AddSingleton(proxy);
+    }
+
+    public class Answering : DispatchProxy
+    {
+        public Func<MethodInfo, object?[], object> Answer { get; set; } = null!;
+        protected override object Invoke(MethodInfo? method, object?[]? args) => Answer(method!, args ?? []);
+    }
+
+    /// <summary>Hands out copies, so a change that is not saved does not count.</summary>
+    public sealed class Table<T> where T : class
+    {
+        private static readonly MethodInfo Clone =
+            typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        public List<T> Rows { get; } = [];
+
+        public Task<T?> Find(Func<T, bool> matches)
+            => Task.FromResult(Rows.FirstOrDefault(matches) is { } row ? (T?)Clone.Invoke(row, null) : null);
+
+        public void Save(T changed, Predicate<T> matches)
+            => Rows[Rows.FindIndex(matches)] = (T)Clone.Invoke(changed, null)!;
+    }
+
+    private sealed class Brand : ITenantContext
+    {
+        public long TenantId => BrandId;
+    }
+}
+
+public sealed class Clock : TimeProvider
+{
+    private DateTimeOffset _now = new(2026, 12, 28, 10, 0, 0, TimeSpan.Zero);
+
+    public override DateTimeOffset GetUtcNow() => _now;
+    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    public void Advance(TimeSpan time) => _now += time;
+}

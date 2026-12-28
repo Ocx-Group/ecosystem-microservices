@@ -40,6 +40,7 @@ public class GenerateVerificationCodeHandler : IRequestHandler<GenerateVerificat
         if (user is null) return false;
 
         user.VerificationCode = VerificationCodeHelper.GenerateVerificationCode();
+        user.Attempts = 0;
 
         await _eventBus.Publish(new SendEmailEvent(
             "verification_code",

@@ -13,17 +13,24 @@ public class ResetPasswordHandler : IRequestHandler<ResetPasswordCommand, bool>
     private readonly IUserAffiliateInfoRepository _repo;
     private readonly ITenantContext _tenantContext;
     private readonly IEventBus _eventBus;
+    private readonly TimeProvider _clock;
 
-    public ResetPasswordHandler(IUserAffiliateInfoRepository repo, ITenantContext tenantContext, IEventBus eventBus)
+    public ResetPasswordHandler(IUserAffiliateInfoRepository repo, ITenantContext tenantContext, IEventBus eventBus, TimeProvider clock)
     {
         _repo = repo;
         _tenantContext = tenantContext;
         _eventBus = eventBus;
+        _clock = clock;
     }
 
     public async Task<bool> Handle(ResetPasswordCommand request, CancellationToken ct)
     {
-        var user = await _repo.GetAffiliateByVerificationCodeAsync(request.VerificationCode, _tenantContext.TenantId);
+        if (!PasswordHelper.IsAcceptable(request.Password)) return false;
+
+        var stored = PasswordResetCode.ToStoredIfCurrent(request.VerificationCode, _clock.GetUtcNow());
+        if (stored is null) return false;
+
+        var user = await _repo.GetAffiliateByVerificationCodeAsync(stored, _tenantContext.TenantId);
         if (user is null) return false;
 
         user.Password = PasswordHelper.HashPassword(request.Password);

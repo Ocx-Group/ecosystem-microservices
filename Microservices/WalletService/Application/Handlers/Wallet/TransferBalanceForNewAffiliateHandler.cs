@@ -68,7 +68,7 @@ public class TransferBalanceForNewAffiliateHandler : IRequestHandler<TransferBal
 
         var userBalance = await _mediator.Send(new GetBalanceInformationQuery(request.FromAffiliateId), cancellationToken);
 
-        if (currentUser.VerificationCode != request.SecurityCode)
+        if (!request.IsAuthorizedBy(currentUser))
             return false;
 
         if (amount > userBalance.AvailableBalance)

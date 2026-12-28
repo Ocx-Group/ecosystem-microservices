@@ -13,20 +13,28 @@ public class SendEmailToChangePasswordHandler : IRequestHandler<SendEmailToChang
     private readonly IUserAffiliateInfoRepository _repo;
     private readonly ITenantContext _tenantContext;
     private readonly IEventBus _eventBus;
+    private readonly TimeProvider _clock;
 
-    public SendEmailToChangePasswordHandler(IUserAffiliateInfoRepository repo, ITenantContext tenantContext, IEventBus eventBus)
+    public SendEmailToChangePasswordHandler(IUserAffiliateInfoRepository repo, ITenantContext tenantContext, IEventBus eventBus, TimeProvider clock)
     {
         _repo = repo;
         _tenantContext = tenantContext;
         _eventBus = eventBus;
+        _clock = clock;
     }
 
     public async Task<bool> Handle(SendEmailToChangePasswordCommand request, CancellationToken ct)
     {
-        var user = await _repo.GetAffiliateByEmailAsync(request.Email.ToLower(), _tenantContext.TenantId);
+        var user = await _repo.GetAffiliateByEmailAsync(request.Email.Trim().ToLower(), _tenantContext.TenantId);
         if (user is null) return false;
 
-        user.VerificationCode = Guid.NewGuid().ToString();
+        // Asking again and again must not flood the mailbox nor cancel the link that is on its way.
+        if (PasswordResetCode.IsStored(user.VerificationCode) &&
+            user.UpdatedAt > _clock.GetLocalNow().DateTime.AddMinutes(-1))
+            return true;
+
+        var code = PasswordResetCode.Create(_clock.GetUtcNow());
+        user.VerificationCode = PasswordResetCode.ToStored(code);
         await _repo.UpdateAffiliateAsync(user);
 
         await _eventBus.Publish(new SendEmailEvent(
@@ -37,7 +45,7 @@ public class SendEmailToChangePasswordHandler : IRequestHandler<SendEmailToChang
             new Dictionary<string, string>
             {
                 { "userName", user.Username },
-                { "verificationCode", user.VerificationCode }
+                { "verificationCode", code }
             }));
 
         return true;

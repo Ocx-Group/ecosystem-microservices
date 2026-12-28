@@ -8,6 +8,12 @@ public record UpdateAffiliateCommand : IRequest<UsersAffiliatesDto?>
 {
     public int Id { get; init; }
 
+    /// <summary>The affiliate edits their own profile, as opposed to the administration. From the session.</summary>
+    [JsonIgnore] public bool IsOwnProfile { get; init; }
+
+    /// <summary>Only needed when affiliates change their own email.</summary>
+    [JsonProperty("current_password")] public string? CurrentPassword { get; init; }
+
     [JsonProperty("identification")] public string? Identification { get; init; }
 
     [JsonProperty("name")] public string? Name { get; init; }

@@ -1,6 +1,8 @@
 using Asp.Versioning;
 using Ecosystem.AccountService.Application.Commands.Affiliate;
+using Ecosystem.AccountService.Application.DTOs;
 using Ecosystem.AccountService.Application.Queries.Affiliate;
+using Ecosystem.AccountService.Application.Services;
 using Ecosystem.AccountService.Domain.Requests.PaginationRequest;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
@@ -13,9 +15,13 @@ namespace Ecosystem.AccountService.Api.Controllers;
 public class UserAffiliateInfoController : BaseController
 {
     private readonly IMediator _mediator;
+    private readonly IAccessTokenReader _sessions;
 
-    public UserAffiliateInfoController(IMediator mediator)
-        => _mediator = mediator;
+    public UserAffiliateInfoController(IMediator mediator, IAccessTokenReader sessions)
+    {
+        _mediator = mediator;
+        _sessions = sessions;
+    }
 
     [HttpPost]
     public async Task<IActionResult> CreateAffiliate([FromBody] CreateAffiliateCommand command, CancellationToken ct)
@@ -55,7 +61,8 @@ public class UserAffiliateInfoController : BaseController
     [HttpPut("{id:int}")]
     public async Task<IActionResult> UpdateAffiliate(int id, [FromBody] UpdateAffiliateCommand command, CancellationToken ct)
     {
-        var updated = command with { Id = id };
+        var isOwnProfile = _sessions.IsAffiliate(Request.Headers["X-Session-Token"].ToString());
+        var updated = command with { Id = id, IsOwnProfile = isOwnProfile };
         var result = await _mediator.Send(updated, ct);
         return result is null ? Ok(Fail("The affiliate wasn't updated")) : Ok(Success(result));
     }
@@ -122,7 +129,7 @@ public class UserAffiliateInfoController : BaseController
     public async Task<IActionResult> GetAffiliateByUserName(string userName, CancellationToken ct)
     {
         var result = await _mediator.Send(new GetAffiliateByUserNameQuery(userName), ct);
-        return result is null ? Ok(Fail("The user wasn't find")) : Ok(Success(result));
+        return result is null ? Ok(Fail("The user wasn't find")) : Ok(Success(new AffiliatePublicProfileDto(result)));
     }
 
     [HttpGet("get_user_id/{id:int}")]
@@ -218,7 +225,7 @@ public class UserAffiliateInfoController : BaseController
     public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordCommand command, CancellationToken ct)
     {
         var result = await _mediator.Send(command, ct);
-        return Ok(Success(result));
+        return result is false ? Ok(Fail("The link is no longer valid")) : Ok(Success(result));
     }
 
     [HttpGet("getAffiliateByVerificationCode/{code}")]

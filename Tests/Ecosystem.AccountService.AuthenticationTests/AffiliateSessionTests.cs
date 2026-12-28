@@ -79,7 +79,7 @@ public sealed class AffiliateSessionTests
     public async Task Administrator_CanUploadForEveryone()
         => Assert.True(await PolicyFor("maria").CanWriteAsync(AdminToken(), "affiliates/pedro"));
 
-    /// <summary>The profile screen lets affiliates change their user name while they are logged in.</summary>
+    /// <summary>The administration can change a user name while its owner is logged in.</summary>
     [Fact]
     public async Task AffiliateWhoChangedTheirName_KeepsUploadingToTheirFolder()
     {
@@ -114,7 +114,7 @@ public sealed class AffiliateSessionTests
     {
         var repository = DispatchProxy.Create<IUserAffiliateInfoRepository, AffiliateNine>();
         ((AffiliateNine)(object)repository).UserName = currentUserName;
-        return new UploadFolderPolicy(Settings, repository);
+        return new UploadFolderPolicy(new AccessTokenReader(Settings), repository);
     }
 
     /// <summary>A repository that only knows the affiliate 9 of the brand 7.</summary>

@@ -20,10 +20,12 @@ public class AuthController : BaseController
     public async Task<IActionResult> UserAuthentication(
         [FromBody] UserAuthenticationCommand command, CancellationToken ct)
     {
-        var result = await _mediator.Send(command, ct);
+        // Set by Cloudflare. It only decides which attempts count together, so forging it grants nothing.
+        var address = Request.Headers["CF-Connecting-IP"].ToString();
+        var result = await _mediator.Send(command with { CallerAddress = address }, ct);
 
         if (!result.IsAuthenticated)
-            return Ok(Fail("The user name or pass is incorrect!"));
+            return Ok(Fail(result.ErrorMessage ?? "The user name or pass is incorrect!"));
 
         return Ok(Success(result.Affiliate is not null ? result.Affiliate : result.User!));
     }

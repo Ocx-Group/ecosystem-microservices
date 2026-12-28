@@ -76,9 +76,13 @@ public class TransferBalanceHandler : IRequestHandler<TransferBalanceCommand, Se
 
         var userBalance = await _mediator.Send(new GetBalanceInformationQuery(data.FromAffiliateId), cancellationToken);
 
-        if (currentUser.VerificationCode != data.SecurityCode)
+        if (!data.IsAuthorizedBy(currentUser))
             return new ServicesResponse
                 { Success = false, Message = "El código de seguridad no coincidec.", Code = 400 };
+
+        if (amount is null or <= 0)
+            return new ServicesResponse
+                { Success = false, Message = "El monto debe ser mayor que cero.", Code = 400 };
 
         if (amount > userBalance.AvailableBalance)
             return new ServicesResponse

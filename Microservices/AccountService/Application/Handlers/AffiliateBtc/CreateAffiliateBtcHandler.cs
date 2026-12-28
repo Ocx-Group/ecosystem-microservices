@@ -3,6 +3,7 @@ using Ecosystem.AccountService.Application.Adapters;
 using Ecosystem.AccountService.Application.Commands.AffiliateBtc;
 using Ecosystem.AccountService.Application.DTOs;
 using Ecosystem.AccountService.Application.Helpers;
+using Ecosystem.AccountService.Application.Services;
 using Ecosystem.AccountService.Domain.Interfaces;
 using Ecosystem.AccountService.Domain.Models;
 using Ecosystem.Domain.Core.MultiTenancy;
@@ -18,6 +19,7 @@ public class CreateAffiliateBtcHandler : IRequestHandler<CreateAffiliateBtcComma
     private readonly ITenantContext _tenantContext;
     private readonly IMapper _mapper;
     private readonly IConfigurationServiceAdapter _configurationServiceAdapter;
+    private readonly ISecurityCodeVerifier _securityCode;
 
     public CreateAffiliateBtcHandler(
         IAffiliateBtcRepository affiliateBtcRepository,
@@ -25,7 +27,8 @@ public class CreateAffiliateBtcHandler : IRequestHandler<CreateAffiliateBtcComma
         IBlockchainService blockchainService,
         ITenantContext tenantContext,
         IMapper mapper,
-        IConfigurationServiceAdapter configurationServiceAdapter)
+        IConfigurationServiceAdapter configurationServiceAdapter,
+        ISecurityCodeVerifier securityCode)
     {
         _affiliateBtcRepository = affiliateBtcRepository;
         _userAffiliateInfoRepository = userAffiliateInfoRepository;
@@ -33,6 +36,7 @@ public class CreateAffiliateBtcHandler : IRequestHandler<CreateAffiliateBtcComma
         _tenantContext = tenantContext;
         _mapper = mapper;
         _configurationServiceAdapter = configurationServiceAdapter;
+        _securityCode = securityCode;
     }
 
     public async Task<List<AffiliateBtcDto>> Handle(
@@ -47,8 +51,10 @@ public class CreateAffiliateBtcHandler : IRequestHandler<CreateAffiliateBtcComma
 
         var userAffiliate = await _userAffiliateInfoRepository.FindAffiliateByIdAsync(request.AffiliateId, brandId);
         if (userAffiliate is null
-            || request.VerificationCode != userAffiliate.VerificationCode
-            || !PasswordHelper.VerifyPassword(userAffiliate.Password, request.Password))
+            || !await _securityCode.VerifyAsync(
+                userAffiliate,
+                request.VerificationCode,
+                PasswordHelper.VerifyPassword(userAffiliate.Password, request.Password)))
         {
             return [];
         }

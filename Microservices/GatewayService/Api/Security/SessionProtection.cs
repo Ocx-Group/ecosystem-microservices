@@ -27,6 +27,8 @@ public static class SessionProtection
     private const string Scheme = "Session";
     private const string AdminPolicy = "admin-session";
     private const string AnyUserPolicy = "user-session";
+    private const string OwnerPolicy = "owner-session";
+    private const string AccountId = "accountId";
     private const string CatchAll = "{**catch-all}";
 
     private static readonly (string Method, string Path, string Policy)[] Routes =
@@ -52,7 +54,43 @@ public static class SessionProtection
         ("POST", "/api/{version}/inventory-storage/upload", AdminPolicy),
         ("POST", "/api/{version}/storage/upload", AdminPolicy),
 
+        // The account of each affiliate: only its owner and the administration.
+        ("PUT", "/api/{version}/userAffiliateInfo/{accountId}", OwnerPolicy),
+        ("PUT", "/api/{version}/userAffiliateInfo/update_user_profile/{accountId}", OwnerPolicy),
+        ("PUT", "/api/{version}/userAffiliateInfo/update_password_user/{accountId}", OwnerPolicy),
+        ("PUT", "/api/{version}/userAffiliateInfo/update_pin/{accountId}", OwnerPolicy),
+        ("PUT", "/api/{version}/userAffiliateInfo/secret_question/{accountId}", OwnerPolicy),
+        ("PUT", "/api/{version}/userAffiliateInfo/update_image/{accountId}", OwnerPolicy),
+        ("PUT", "/api/{version}/userAffiliateInfo/update_image/card_id/{accountId}", OwnerPolicy),
+        ("PUT", "/api/{version}/userAffiliateInfo/update_image_id_path/{accountId}", OwnerPolicy),
+        ("PUT", "/api/{version}/userAffiliateInfo/update_card_id_authorization/{accountId}", OwnerPolicy),
+        ("PUT", "/api/{version}/userAffiliateInfo/update_message_alert/{accountId}", OwnerPolicy),
+        ("POST", "/api/{version}/userAffiliateInfo/generateVerificationCode/{accountId}", OwnerPolicy),
+        ("GET", "/api/{version}/userAffiliateInfo/get_user_id/{accountId}", OwnerPolicy),
+        ("GET", "/api/{version}/userAffiliateInfo/getPersonalNetwork/{accountId}", OwnerPolicy),
+        ("GET", "/api/{version}/auth/login_movements/{accountId}", OwnerPolicy),
+
+        // Lists of affiliates and what the administration decides about them.
+        ("GET", "/api/{version}/userAffiliateInfo/get_all", AdminPolicy),
+        ("GET", "/api/{version}/userAffiliateInfo/get_all_paged", AdminPolicy),
+        ("GET", "/api/{version}/userAffiliateInfo/get_all_without_authorization", AdminPolicy),
+        ("GET", "/api/{version}/userAffiliateInfo/get_last_registered_users", AdminPolicy),
+        ("GET", "/api/{version}/userAffiliateInfo/getUserByEmail/{email}", AdminPolicy),
+        ("POST", "/api/{version}/userAffiliateInfo/get_accounts_eco_pool", AdminPolicy),
+        ("POST", "/api/{version}/userAffiliateInfo/authorization_affiliates", AdminPolicy),
+        ("POST", "/api/{version}/userAffiliateInfo/send_email_confirmation/{id}", AdminPolicy),
+        ("POST", "/api/{version}/userAffiliateInfo/resendEmailConfirmation/{id}", AdminPolicy),
+        ("PUT", "/api/{version}/userAffiliateInfo/update_activation_date/{id}", AdminPolicy),
+        ("PUT", "/api/{version}/userAffiliateInfo/revert_activation/{id}", AdminPolicy),
+        ("PUT", "/api/{version}/userAffiliateInfo/update_grading/{id}/{gradingId}", AdminPolicy),
+        ("POST", "/api/{version}/auth/generate_hash", AdminPolicy),
+
         // Users, roles and privileges.
+        ("GET", "/api/{version}/user/get_all", AdminPolicy),
+        ("GET", "/api/{version}/user/get_user", AdminPolicy),
+        ("GET", "/api/{version}/user/get_users_rol_id", AdminPolicy),
+        ("PUT", "/api/{version}/user/update_password_user/{id}", AdminPolicy),
+        ("PUT", "/api/{version}/user/update_image_profile_url/{id}", AdminPolicy),
         ("POST", "/api/{version}/user", AdminPolicy),
         ("PUT", "/api/{version}/user/{id}", AdminPolicy),
         ("DELETE", "/api/{version}/user/{id}", AdminPolicy),
@@ -108,13 +146,16 @@ public static class SessionProtection
                 .AddRequirements(new SessionRequirement("admin")))
             .AddPolicy(AnyUserPolicy, policy => policy
                 .AddAuthenticationSchemes(Scheme)
-                .AddRequirements(new SessionRequirement("admin", "affiliate")));
+                .AddRequirements(new SessionRequirement("admin", "affiliate")))
+            .AddPolicy(OwnerPolicy, policy => policy
+                .AddAuthenticationSchemes(Scheme)
+                .AddRequirements(new SessionRequirement("admin", "affiliate") { OwnAccountOnly = true }));
 
         return proxy
             .LoadFromMemory(CreateRoutes(configuration), [])
             .AddTransforms(context =>
             {
-                var isProtected = context.Route.AuthorizationPolicy is AdminPolicy or AnyUserPolicy;
+                var isProtected = context.Route.AuthorizationPolicy is AdminPolicy or AnyUserPolicy or OwnerPolicy;
                 context.AddRequestTransform(transform =>
                 {
                     transform.ProxyRequest.Headers.Remove(BrandHeaderName);
@@ -183,6 +224,9 @@ public static class SessionProtection
     private sealed class SessionRequirement(params string[] tokenTypes) : IAuthorizationRequirement
     {
         public string[] TokenTypes { get; } = tokenTypes;
+
+        /// <summary>Affiliates only reach the account in the path when it is theirs.</summary>
+        public bool OwnAccountOnly { get; init; }
     }
 
     private sealed class SessionHandler(IConfiguration configuration, ILogger<SessionRequirement> logger)
@@ -192,13 +236,15 @@ public static class SessionProtection
             AuthorizationHandlerContext context, SessionRequirement requirement)
         {
             var tokenType = context.User.FindFirstValue("token_type");
-            if (requirement.TokenTypes.Contains(tokenType))
+            var request = (context.Resource as HttpContext)?.Request;
+            var isAllowed = requirement.TokenTypes.Contains(tokenType)
+                            && (!requirement.OwnAccountOnly || tokenType == "admin" || IsOwnAccount(context.User, request));
+            if (isAllowed)
             {
                 context.Succeed(requirement);
                 return Task.CompletedTask;
             }
 
-            var request = (context.Resource as HttpContext)?.Request;
             logger.LogWarning(
                 "[Gateway] Protected route without the required session: {Method} {Route}, session: {TokenType}, origin: {Origin}",
                 request?.Method,
@@ -209,5 +255,10 @@ public static class SessionProtection
             if (!IsEnforced(configuration)) context.Succeed(requirement);
             return Task.CompletedTask;
         }
+
+        /// <summary>Compared as text: "010" or "+10" are not how the webs write an account.</summary>
+        private static bool IsOwnAccount(ClaimsPrincipal user, HttpRequest? request)
+            => user.FindFirstValue(ClaimTypes.NameIdentifier) is { Length: > 0 } id
+               && id.Equals(request?.RouteValues[AccountId] as string, StringComparison.Ordinal);
     }
 }
