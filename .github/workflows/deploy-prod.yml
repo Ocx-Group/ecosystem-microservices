@@ -1,13 +1,18 @@
 # =============================================================================
 # Deploy Production
-# Trigger: push a 'main' o tag vX.Y.Z (o manual via workflow_dispatch)
+# Trigger: push a 'main' (o manual via workflow_dispatch desde 'main')
+#
+# Los secretos deben vivir en el environment 'production', limitado a la rama
+# 'main'. Las condiciones de este archivo evitan errores; quien frena a alguien que
+# edite el workflow es el environment.
 #
 # Flujo GitOps con ArgoCD Image Updater (sin commits a git desde CI):
-#   1. Build & push de las 7 imagenes Docker con tag :sha-XXXXXXXX (o :vX.Y.Z) + :latest
-#   2. terraform apply -var-file=environments/prod.tfvars  (idempotente; no-op si no hay drift)
-#   3. ArgoCD Image Updater detecta el nuevo tag en DOCR (~2 min) y patchea
+#   1. Build & push de las 7 imagenes Docker con tag :sha-XXXXXXXX + :latest
+#   2. ArgoCD Image Updater detecta el nuevo tag en DOCR (~2 min) y patchea
 #      las Applications via API (write-back-method=argocd) — NO commits a git.
-#   4. ArgoCD sincroniza automaticamente los deployments.
+#   3. ArgoCD sincroniza automaticamente los deployments.
+#
+# La infraestructura no se toca aqui: ver terraform.yml, que solo se lanza a mano.
 # =============================================================================
 
 name: Deploy to Production
@@ -15,8 +20,10 @@ name: Deploy to Production
 on:
   push:
     branches: [main]
-    tags: ["v*.*.*"]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: prod-deploy
@@ -24,30 +31,51 @@ concurrency:
 
 env:
   REGISTRY: registry.digitalocean.com/ocx-registry
-  TF_DIR: Infrastructure/terraform
   K8S_NAMESPACE: ecosystem
   CLUSTER_NAME: ecosystem-prod-k8s
 
+defaults:
+  run:
+    shell: bash # activa pipefail: un fallo dentro de una tuberia detiene el job
+
 jobs:
   contract-tests:
-    name: Branding Contract Tests
+    name: Contract Tests
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: "8.0.x"
           cache: true
-          cache-dependency-path: Tests/Ecosystem.ConfigurationService.ContractTests/Ecosystem.ConfigurationService.ContractTests.csproj
+          cache-dependency-path: |
+            Tests/Ecosystem.ConfigurationService.ContractTests/Ecosystem.ConfigurationService.ContractTests.csproj
+            Tests/Ecosystem.GatewayService.SessionTests/Ecosystem.GatewayService.SessionTests.csproj
 
       - name: Test public branding contract
         run: >-
           dotnet test
           Tests/Ecosystem.ConfigurationService.ContractTests/Ecosystem.ConfigurationService.ContractTests.csproj
+          --configuration Release
+          --nologo
+
+      - name: Test logins and sessions
+        run: >-
+          dotnet test
+          Tests/Ecosystem.AccountService.AuthenticationTests/Ecosystem.AccountService.AuthenticationTests.csproj
+          --configuration Release
+          --nologo
+
+      - name: Test sessions in the gateway
+        run: >-
+          dotnet test
+          Tests/Ecosystem.GatewayService.SessionTests/Ecosystem.GatewayService.SessionTests.csproj
           --configuration Release
           --nologo
 
@@ -57,29 +85,34 @@ jobs:
   build-and-push:
     name: Build & Push Docker Images
     runs-on: ubuntu-latest
+    environment: production
     needs: contract-tests
     outputs:
       version: ${{ steps.version.outputs.version }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Only commits that are already in main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Este commit no esta en main. No se despliega."
+            exit 1
+          fi
 
       - name: Compute image tag
         id: version
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            VERSION="${GITHUB_REF#refs/tags/}"
-          else
-            VERSION="sha-$(echo $GITHUB_SHA | cut -c1-8)"
-          fi
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          VERSION="sha-${GITHUB_SHA::8}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Building production with tag: $VERSION"
 
       - name: Install doctl
-        uses: digitalocean/action-doctl@v2
+        uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         with:
           token: ${{ secrets.DO_TOKEN }}
 
@@ -87,10 +120,10 @@ jobs:
         run: doctl registry login --expiry-seconds 3600
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Build & Push gateway-service
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           file: Microservices/GatewayService/Api/Dockerfile
@@ -102,7 +135,7 @@ jobs:
           cache-to: type=registry,ref=${{ env.REGISTRY }}/gateway-service:buildcache,mode=max
 
       - name: Build & Push account-service
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           file: Microservices/AccountService/Api/Dockerfile
@@ -114,7 +147,7 @@ jobs:
           cache-to: type=registry,ref=${{ env.REGISTRY }}/account-service:buildcache,mode=max
 
       - name: Build & Push wallet-service
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           file: Microservices/WalletService/Api/Dockerfile
@@ -126,7 +159,7 @@ jobs:
           cache-to: type=registry,ref=${{ env.REGISTRY }}/wallet-service:buildcache,mode=max
 
       - name: Build & Push inventory-service
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           file: Microservices/InventoryService/Api/Dockerfile
@@ -141,7 +174,7 @@ jobs:
       # Updater detects the new service tag, its PreSync hook can already pull
       # the matching migration payload through migrator:latest.
       - name: Build & Push migrator
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           file: Tools/Ecosystem.Migrator/Dockerfile
@@ -153,7 +186,7 @@ jobs:
           cache-to: type=registry,ref=${{ env.REGISTRY }}/migrator:buildcache,mode=max
 
       - name: Build & Push configuration-service
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           file: Microservices/ConfigurationService/Api/Dockerfile
@@ -165,7 +198,7 @@ jobs:
           cache-to: type=registry,ref=${{ env.REGISTRY }}/configuration-service:buildcache,mode=max
 
       - name: Build & Push notification-service
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           file: Microservices/NotificationService/Api/Dockerfile
@@ -177,89 +210,20 @@ jobs:
           cache-to: type=registry,ref=${{ env.REGISTRY }}/notification-service:buildcache,mode=max
 
   # ===========================================================================
-  # JOB 2 — Terraform apply (idempotente)
-  # En la primera ejecucion crea/importa todo. En las siguientes es no-op
-  # salvo que haya cambios a la infra (instalar image-updater, escalar nodos…)
-  # Recursos criticos (DB, registry, spaces) tienen prevent_destroy.
-  # ===========================================================================
-  terraform-deploy:
-    name: Terraform Deploy
-    runs-on: ubuntu-latest
-    needs: build-and-push
-
-    defaults:
-      run:
-        working-directory: ${{ env.TF_DIR }}
-
-    env:
-      TF_VAR_do_token: ${{ secrets.DO_TOKEN }}
-      TF_VAR_spaces_access_id: ${{ secrets.DO_SPACES_ACCESS_KEY }}
-      TF_VAR_spaces_secret_key: ${{ secrets.DO_SPACES_SECRET_KEY }}
-      TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      TF_VAR_cloudflare_zone_id: ${{ secrets.CLOUDFLARE_ZONE_ID }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.DO_SPACES_ACCESS_KEY }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.DO_SPACES_SECRET_KEY }}
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: "1.7.0"
-          terraform_wrapper: false
-
-      - name: Install doctl
-        uses: digitalocean/action-doctl@v2
-        with:
-          token: ${{ secrets.DO_TOKEN }}
-
-      - name: Configure kubectl (so kubernetes/helm providers can authenticate)
-        run: doctl kubernetes cluster kubeconfig save ${{ env.CLUSTER_NAME }}
-
-      - name: Terraform Init
-        run: terraform init -reconfigure -input=false
-
-      - name: Terraform Validate
-        run: terraform validate
-
-      - name: Terraform Plan
-        id: plan
-        run: |
-          terraform plan \
-            -var-file="environments/prod.tfvars" \
-            -input=false -lock=true -no-color \
-            -out=tfplan-prod 2>&1 | tee plan-output.txt
-
-          # Guard: bloquear si el plan destruye/reemplaza recursos protegidos.
-          # digitalocean_domain y digitalocean_record entran porque la zona DNS
-          # depende de un modulo condicional (count sobre k8s_lb_ip): si esa
-          # variable llega vacia, el plan destruye ecosystemfx.net entero,
-          # incluido api.ecosystemfx.net, que es el gateway de las tres webs.
-          PROTECTED='digitalocean_kubernetes_cluster|digitalocean_database_cluster|digitalocean_spaces_bucket\.main|digitalocean_container_registry|digitalocean_domain|digitalocean_record'
-          if grep -E "# .* will be (destroyed|replaced)" plan-output.txt | grep -E "$PROTECTED"; then
-            echo "::error::Cambio destructivo detectado en recurso protegido. Revisar manualmente."
-            exit 1
-          fi
-
-      - name: Terraform Apply
-        run: terraform apply -auto-approve -input=false tfplan-prod
-
-  # ===========================================================================
-  # JOB 3 — Esperar a ArgoCD Image Updater y verificar rollout
+  # JOB 2 — Esperar a ArgoCD Image Updater y verificar rollout
   # No hace kubectl set image ni git push: solo observa.
   # ===========================================================================
   verify-deployment:
     name: Verify Deployment via ArgoCD Image Updater
     runs-on: ubuntu-latest
-    needs: [build-and-push, terraform-deploy]
+    environment: production
+    needs: build-and-push
     env:
       VERSION: ${{ needs.build-and-push.outputs.version }}
 
     steps:
       - name: Install doctl
-        uses: digitalocean/action-doctl@v2
+        uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         with:
           token: ${{ secrets.DO_TOKEN }}
 
@@ -305,7 +269,7 @@ jobs:
           echo "Todos los servicios desplegaron con tag ${VERSION}."
 
   # ===========================================================================
-  # JOB 4 — Crear GitHub Release
+  # JOB 3 — Crear GitHub Release
   # ===========================================================================
   release:
     name: Create GitHub Release
@@ -317,7 +281,7 @@ jobs:
 
     steps:
       - name: Create release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ needs.build-and-push.outputs.version }}
           name: "Release ${{ needs.build-and-push.outputs.version }}"

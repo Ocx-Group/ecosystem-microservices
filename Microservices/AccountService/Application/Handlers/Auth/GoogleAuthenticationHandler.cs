@@ -32,6 +32,7 @@ public class GoogleAuthenticationHandler : IRequestHandler<GoogleAuthenticationC
     private readonly ILogger<GoogleAuthenticationHandler> _logger;
     private readonly IConfigurationServiceAdapter _configurationServiceAdapter;
     private readonly IAdminAccessTokenIssuer _adminAccessTokenIssuer;
+    private readonly IAffiliateAccessTokenIssuer _affiliateAccessTokenIssuer;
 
     public GoogleAuthenticationHandler(
         IUserAffiliateInfoRepository affiliateRepository,
@@ -43,6 +44,7 @@ public class GoogleAuthenticationHandler : IRequestHandler<GoogleAuthenticationC
         IOptions<GoogleAuthSettings> settings,
         IConfigurationServiceAdapter configurationServiceAdapter,
         IAdminAccessTokenIssuer adminAccessTokenIssuer,
+        IAffiliateAccessTokenIssuer affiliateAccessTokenIssuer,
         ILogger<GoogleAuthenticationHandler> logger)
     {
         _affiliateRepository = affiliateRepository;
@@ -54,6 +56,7 @@ public class GoogleAuthenticationHandler : IRequestHandler<GoogleAuthenticationC
         _settings = settings.Value;
         _configurationServiceAdapter = configurationServiceAdapter;
         _adminAccessTokenIssuer = adminAccessTokenIssuer;
+        _affiliateAccessTokenIssuer = affiliateAccessTokenIssuer;
         _logger = logger;
     }
 
@@ -162,7 +165,9 @@ public class GoogleAuthenticationHandler : IRequestHandler<GoogleAuthenticationC
         movement.BrandId = brandId;
         await _loginMovementsRepository.CreateAsync(movement);
 
-        return new AuthResultDto { Affiliate = _mapper.Map<UsersAffiliatesDto>(affiliate) };
+        var affiliateDto = _mapper.Map<UsersAffiliatesDto>(affiliate);
+        affiliateDto.Token = _affiliateAccessTokenIssuer.Issue(affiliate);
+        return new AuthResultDto { Affiliate = affiliateDto };
     }
 
     private async Task<AuthResultDto> CompleteAdminLogin(

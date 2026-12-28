@@ -43,7 +43,7 @@ public class SpacesObjectStorageService : IObjectStorageService
     {
         if (file.Length == 0) throw new ArgumentException("File is empty.", nameof(file));
 
-        var key = BuildKey(folder, fileName ?? file.FileName, file.FileName);
+        var (key, contentType) = ObjectStorageKey.Build(folder, fileName ?? file.FileName, file.FileName);
         await using var stream = file.OpenReadStream();
 
         var request = new PutObjectRequest
@@ -51,7 +51,7 @@ public class SpacesObjectStorageService : IObjectStorageService
             BucketName = _settings.BucketName,
             Key = key,
             InputStream = stream,
-            ContentType = string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType,
+            ContentType = contentType,
             CannedACL = S3CannedACL.PublicRead
         };
 
@@ -61,22 +61,4 @@ public class SpacesObjectStorageService : IObjectStorageService
             key,
             ObjectStorageUrl.BuildPublicUrl(_settings.PublicBaseUrl, key));
     }
-
-    private static string BuildKey(string folder, string fileName, string originalFileName)
-    {
-        var cleanFolder = SanitizePath(folder);
-        var cleanFileName = Path.GetFileName(fileName.Replace('\\', '/'));
-        var originalExtension = Path.GetExtension(originalFileName.Replace('\\', '/'));
-
-        if (string.IsNullOrWhiteSpace(Path.GetExtension(cleanFileName)) &&
-            !string.IsNullOrWhiteSpace(originalExtension))
-        {
-            cleanFileName = $"{cleanFileName}{originalExtension}";
-        }
-
-        return $"{cleanFolder.TrimEnd('/')}/{cleanFileName}";
-    }
-
-    private static string SanitizePath(string path)
-        => path.Replace('\\', '/').Trim('/').Replace("..", string.Empty);
 }

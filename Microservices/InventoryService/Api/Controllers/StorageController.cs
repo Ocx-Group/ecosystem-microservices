@@ -22,7 +22,13 @@ public class StorageController : BaseController
         [FromForm] string? fileName,
         CancellationToken ct)
     {
-        var result = await _storage.UploadAsync(file, folder, fileName, ct);
-        return Ok(Success(result));
+        try
+        {
+            return Ok(Success(await _storage.UploadAsync(file, folder, fileName, ct)));
+        }
+        catch (ArgumentException e)
+        {
+            return Ok(Fail(e.Message));
+        }
     }
 }

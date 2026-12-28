@@ -75,6 +75,9 @@ spec:
               value: "Ecosystem"
             - name: Jwt__Audience
               value: "Ecosystem"
+            # "false" only logs the requests without session. Set to "true" once every web sends it.
+            - name: SessionProtection__Enforce
+              value: "false"
             - name: RabbitMQ__Host
               valueFrom:
                 secretKeyRef:

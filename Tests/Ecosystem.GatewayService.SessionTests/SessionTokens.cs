@@ -1,0 +1,50 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Ecosystem.GatewayService.SessionTests;
+
+/// <summary>Tokens like the ones the account service issues at login.</summary>
+internal static class SessionTokens
+{
+    public const string Key = "gateway-tests-signing-key-with-at-least-32-bytes";
+    public const string Issuer = "Ecosystem.Tests";
+
+    public static string Admin() => Create("admin");
+    public static string Affiliate() => Create("affiliate");
+
+    public static string Create(
+        string tokenType, long brandId = 1, TimeSpan? expiresIn = null,
+        string key = Key, string issuer = Issuer, string audience = Issuer)
+        => Write(tokenType, brandId, expiresIn ?? TimeSpan.FromMinutes(5), issuer, audience,
+            new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)), SecurityAlgorithms.HmacSha256));
+
+    public static string Unsigned(string tokenType)
+        => Write(tokenType, 1, TimeSpan.FromMinutes(5), Issuer, Issuer, null);
+
+    /// <summary>An affiliate session whose content was changed to say administrator.</summary>
+    public static string Altered()
+    {
+        var affiliate = Affiliate().Split('.');
+        var admin = Admin().Split('.');
+        return $"{affiliate[0]}.{admin[1]}.{affiliate[2]}";
+    }
+
+    private static string Write(
+        string tokenType, long brandId, TimeSpan expiresIn, string issuer, string audience,
+        SigningCredentials? credentials)
+    {
+        var expires = DateTime.UtcNow.Add(expiresIn);
+        return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+            issuer, audience,
+            [
+                new Claim("sub", "9"),
+                new Claim(ClaimTypes.Name, "maria"),
+                new Claim("brand_id", brandId.ToString()),
+                new Claim("token_type", tokenType),
+            ],
+            expires.AddHours(-1), expires, credentials));
+    }
+}

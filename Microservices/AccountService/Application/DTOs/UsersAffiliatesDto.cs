@@ -9,6 +9,10 @@ public class UsersAffiliatesDto
     [JsonProperty("user_name")] public string UserName { get; set; } = string.Empty;
     [JsonProperty("email")] public string Email { get; set; } = string.Empty;
     [JsonProperty("is_affiliate")] public sbyte IsAffiliate { get; set; } = 1;
+
+    /// <summary>Session token. Only the login fills it in.</summary>
+    [JsonProperty("token", NullValueHandling = NullValueHandling.Ignore)] public string? Token { get; set; }
+
     [JsonProperty("identification_type")] public byte IdentificationType { get; set; }
     [JsonProperty("affiliate_mode")] public byte AffiliateMode { get; set; }
     [JsonProperty("identification")] public string Identification { get; set; } = string.Empty;

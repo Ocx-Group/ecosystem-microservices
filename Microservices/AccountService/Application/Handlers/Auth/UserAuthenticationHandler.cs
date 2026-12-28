@@ -22,6 +22,7 @@ public class UserAuthenticationHandler : IRequestHandler<UserAuthenticationComma
     private readonly IMapper _mapper;
     private readonly ILogger<UserAuthenticationHandler> _logger;
     private readonly IAdminAccessTokenIssuer _adminAccessTokenIssuer;
+    private readonly IAffiliateAccessTokenIssuer _affiliateAccessTokenIssuer;
 
     public UserAuthenticationHandler(
         IUserAffiliateInfoRepository userAffiliateInfoRepository,
@@ -31,6 +32,7 @@ public class UserAuthenticationHandler : IRequestHandler<UserAuthenticationComma
         ITenantContext tenantContext,
         IMapper mapper,
         IAdminAccessTokenIssuer adminAccessTokenIssuer,
+        IAffiliateAccessTokenIssuer affiliateAccessTokenIssuer,
         ILogger<UserAuthenticationHandler> logger)
     {
         _userAffiliateInfoRepository = userAffiliateInfoRepository;
@@ -40,6 +42,7 @@ public class UserAuthenticationHandler : IRequestHandler<UserAuthenticationComma
         _tenantContext = tenantContext;
         _mapper = mapper;
         _adminAccessTokenIssuer = adminAccessTokenIssuer;
+        _affiliateAccessTokenIssuer = affiliateAccessTokenIssuer;
         _logger = logger;
     }
 
@@ -62,7 +65,9 @@ public class UserAuthenticationHandler : IRequestHandler<UserAuthenticationComma
             movement.BrandId = _tenantContext.TenantId;
             await _loginMovementsRepository.CreateAsync(movement);
 
-            return new AuthResultDto { Affiliate = _mapper.Map<UsersAffiliatesDto>(affiliate) };
+            var affiliateDto = _mapper.Map<UsersAffiliatesDto>(affiliate);
+            affiliateDto.Token = _affiliateAccessTokenIssuer.Issue(affiliate);
+            return new AuthResultDto { Affiliate = affiliateDto };
         }
 
         if (affiliate is not null)

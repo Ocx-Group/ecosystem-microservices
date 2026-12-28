@@ -1,0 +1,114 @@
+# =============================================================================
+# Terraform (manual)
+#
+# Solo se lanza a mano y solo desde 'main'. Un push nunca cambia la infraestructura.
+#   - plan:  muestra los cambios y no toca nada.
+#   - apply: repite el plan, lo revisa y lo aplica.
+#
+# Los secretos deben vivir en el environment 'production-infra', limitado a la
+# rama 'main' y con aprobacion manual. Las condiciones de este archivo evitan
+# errores; quien frena a alguien que edite el workflow es el environment.
+# =============================================================================
+
+name: Terraform (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "plan solo muestra los cambios; apply los aplica"
+        required: true
+        type: choice
+        options: [plan, apply]
+        default: plan
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prod-deploy # el mismo que el deploy: nunca a la vez
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash # activa pipefail: un fallo dentro de una tuberia detiene el job
+
+jobs:
+  terraform:
+    name: Terraform ${{ inputs.action }}
+    runs-on: ubuntu-latest
+    environment: production-infra
+
+    env:
+      TF_DIR: Infrastructure/terraform
+      CLUSTER_NAME: ecosystem-prod-k8s
+      TF_VAR_do_token: ${{ secrets.DO_TOKEN }}
+      TF_VAR_spaces_access_id: ${{ secrets.DO_SPACES_ACCESS_KEY }}
+      TF_VAR_spaces_secret_key: ${{ secrets.DO_SPACES_SECRET_KEY }}
+      TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      TF_VAR_cloudflare_zone_id: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.DO_SPACES_ACCESS_KEY }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.DO_SPACES_SECRET_KEY }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Only commits that are already in main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Este commit no esta en main. No se ejecuta Terraform."
+            exit 1
+          fi
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: "1.7.0"
+          terraform_wrapper: false
+
+      - name: Install doctl
+        uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
+        with:
+          token: ${{ secrets.DO_TOKEN }}
+
+      - name: Configure kubectl (so kubernetes/helm providers can authenticate)
+        run: doctl kubernetes cluster kubeconfig save "$CLUSTER_NAME"
+
+      - name: Terraform Init
+        working-directory: ${{ env.TF_DIR }}
+        run: terraform init -reconfigure -input=false
+
+      # Con el estado vacio o danado, Terraform cree que no existe nada y propone
+      # crear toda la infraestructura otra vez.
+      - name: Require a healthy state
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          if ! terraform state pull | jq -e '(.resources | length) > 0' >/dev/null; then
+            echo "::error::El estado de Terraform esta vacio o danado. Recuperarlo antes de continuar."
+            exit 1
+          fi
+
+      - name: Terraform Validate
+        working-directory: ${{ env.TF_DIR }}
+        run: terraform validate
+
+      - name: Terraform Plan
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          terraform plan \
+            -var-file="environments/prod.tfvars" \
+            -input=false -lock=true -no-color \
+            -out=tfplan-prod
+
+      - name: Check protected resources
+        working-directory: ${{ env.TF_DIR }}
+        run: terraform show -json tfplan-prod | ./scripts/check-plan.sh
+
+      - name: Terraform Apply
+        if: inputs.action == 'apply'
+        working-directory: ${{ env.TF_DIR }}
+        run: terraform apply -auto-approve -input=false tfplan-prod

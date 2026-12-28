@@ -126,6 +126,10 @@ public static class IoCExtension
             configuration.GetSection(Application.Settings.JwtSettings.SectionName));
         services.AddSingleton<Application.Services.IAdminAccessTokenIssuer,
             Application.Services.AdminAccessTokenIssuer>();
+        services.AddSingleton<Application.Services.IAffiliateAccessTokenIssuer,
+            Application.Services.AffiliateAccessTokenIssuer>();
+        services.AddScoped<Application.Services.IUploadFolderPolicy,
+            Application.Services.UploadFolderPolicy>();
 
         services.InjectGrpcClients(configuration);
     }

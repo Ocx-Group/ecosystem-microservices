@@ -8,4 +8,5 @@ public sealed class JwtSettings
     public string Issuer { get; init; } = "Ecosystem";
     public string Audience { get; init; } = "Ecosystem";
     public int AdminTokenLifetimeMinutes { get; init; } = 15;
+    public int AffiliateTokenLifetimeMinutes { get; init; } = 30 * 24 * 60;
 }

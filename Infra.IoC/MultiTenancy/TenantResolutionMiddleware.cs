@@ -60,6 +60,14 @@ public class TenantResolutionMiddleware(RequestDelegate next)
             return;
         }
 
+        // Sent by the gateway once it has validated the session of the request.
+        var sessionBrand = context.Request.Headers["X-Session-Brand"].ToString();
+        if (sessionBrand.Length > 0 && sessionBrand != tenant.Id.ToString())
+        {
+            await RespondUnauthorized(context, logger, "La sesión pertenece a otra marca");
+            return;
+        }
+
         context.Items["tenantId"] = tenant.Id;
         // Keep backward compatibility with existing code that reads "brandId"
         context.Items["brandId"] = tenant.Id;

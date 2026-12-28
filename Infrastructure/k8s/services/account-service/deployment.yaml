@@ -68,7 +68,7 @@ spec:
             # this token in memory for a full branding editing session and there is
             # no refresh endpoint, so the default of 15 minutes expired mid-form.
             - name: Jwt__AdminTokenLifetimeMinutes
-              value: "60"
+              value: "720"
             - name: ConnectionStrings__PostgreSqlConnection
               valueFrom:
                 secretKeyRef:

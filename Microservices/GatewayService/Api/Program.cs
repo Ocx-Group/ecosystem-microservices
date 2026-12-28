@@ -1,17 +1,12 @@
 using System.Text;
 using System.Threading.RateLimiting;
 using Ecosystem.GatewayService.Api.Middlewares;
+using Ecosystem.GatewayService.Api.Security;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
-
-// =============================================================================
-// YARP Reverse Proxy
-// =============================================================================
-builder.Services.AddReverseProxy()
-    .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"));
 
 // =============================================================================
 // JWT Authentication — validates token structure/signature at the gateway level.
@@ -35,6 +30,13 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 
 builder.Services.AddAuthorization();
+
+// =============================================================================
+// YARP Reverse Proxy
+// =============================================================================
+builder.Services.AddReverseProxy()
+    .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"))
+    .AddSessionProtection(builder.Configuration, jwtKey);
 
 // =============================================================================
 // Rate Limiting

@@ -230,6 +230,7 @@
   <Folder Name="/Tests/">
     <Project Path="Tests/Ecosystem.AccountService.AuthenticationTests/Ecosystem.AccountService.AuthenticationTests.csproj" />
     <Project Path="Tests/Ecosystem.ConfigurationService.ContractTests/Ecosystem.ConfigurationService.ContractTests.csproj" />
+    <Project Path="Tests/Ecosystem.GatewayService.SessionTests/Ecosystem.GatewayService.SessionTests.csproj" />
   </Folder>
   <Folder Name="/.github/">
     <File Path=".github/workflows/deploy-prod.yml" />
