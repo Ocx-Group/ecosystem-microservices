@@ -1,7 +1,6 @@
 using Ecosystem.AccountService.Application.Commands.Affiliate;
+using Ecosystem.AccountService.Application.Services;
 using Ecosystem.AccountService.Domain.Interfaces;
-using Ecosystem.Domain.Core.Bus;
-using Ecosystem.Domain.Core.Events;
 using Ecosystem.Domain.Core.MultiTenancy;
 using MediatR;
 
@@ -11,13 +10,14 @@ public class ResendEmailConfirmationHandler : IRequestHandler<ResendEmailConfirm
 {
     private readonly IUserAffiliateInfoRepository _repo;
     private readonly ITenantContext _tenantContext;
-    private readonly IEventBus _eventBus;
+    private readonly IEmailConfirmations _confirmations;
 
-    public ResendEmailConfirmationHandler(IUserAffiliateInfoRepository repo, ITenantContext tenantContext, IEventBus eventBus)
+    public ResendEmailConfirmationHandler(
+        IUserAffiliateInfoRepository repo, ITenantContext tenantContext, IEmailConfirmations confirmations)
     {
         _repo = repo;
         _tenantContext = tenantContext;
-        _eventBus = eventBus;
+        _confirmations = confirmations;
     }
 
     public async Task<bool> Handle(ResendEmailConfirmationCommand request, CancellationToken ct)
@@ -25,17 +25,7 @@ public class ResendEmailConfirmationHandler : IRequestHandler<ResendEmailConfirm
         var user = await _repo.GetAffiliateByIdAsync(request.AffiliateId, _tenantContext.TenantId);
         if (user is null) return false;
 
-        await _eventBus.Publish(new SendEmailEvent(
-            "email_validation",
-            _tenantContext.TenantId,
-            user.Email,
-            user.Username,
-            new Dictionary<string, string>
-            {
-                { "userName", user.Username },
-                { "verificationCode", user.VerificationCode ?? "" }
-            }));
-
+        await _confirmations.SendAsync(user);
         return true;
     }
 }

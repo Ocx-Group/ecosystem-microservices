@@ -4,32 +4,31 @@ using Ecosystem.AccountService.Application.Commands.Auth;
 using Ecosystem.AccountService.Application.DTOs;
 using Ecosystem.AccountService.Application.DTOs.Auth;
 using Ecosystem.AccountService.Application.Helpers;
-using Ecosystem.AccountService.Application.Settings;
 using Ecosystem.AccountService.Application.Services;
 using Ecosystem.AccountService.Domain.Constants;
 using Ecosystem.AccountService.Domain.Enums;
 using Ecosystem.AccountService.Domain.Interfaces;
 using Ecosystem.AccountService.Domain.Models;
-using Ecosystem.Domain.Core.Bus;
-using Ecosystem.Domain.Core.Events;
 using Ecosystem.Domain.Core.MultiTenancy;
 using Google.Apis.Auth;
 using MediatR;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace Ecosystem.AccountService.Application.Handlers.Auth;
 
 public class GoogleAuthenticationHandler : IRequestHandler<GoogleAuthenticationCommand, AuthResultDto>
 {
+    private const string InactiveMessage = "El usuario existe, pero no está activo.";
+    private const string UnconfirmedMessage =
+        "Esta cuenta todavía no tiene el correo confirmado. Entra con tu usuario y contraseña, " +
+        "o usa «olvidé mi contraseña» y después podrás entrar con Google.";
+
     private readonly IUserAffiliateInfoRepository _affiliateRepository;
     private readonly IUserRepository _userRepository;
     private readonly ILoginMovementsRepository _loginMovementsRepository;
     private readonly ITenantContext _tenantContext;
-    private readonly IEventBus _eventBus;
+    private readonly IEmailConfirmations _confirmations;
     private readonly IMapper _mapper;
-    private readonly GoogleAuthSettings _settings;
-    private readonly ILogger<GoogleAuthenticationHandler> _logger;
+    private readonly IGoogleTokenValidator _googleTokens;
     private readonly IConfigurationServiceAdapter _configurationServiceAdapter;
     private readonly IAdminAccessTokenIssuer _adminAccessTokenIssuer;
     private readonly IAffiliateAccessTokenIssuer _affiliateAccessTokenIssuer;
@@ -39,30 +38,28 @@ public class GoogleAuthenticationHandler : IRequestHandler<GoogleAuthenticationC
         IUserRepository userRepository,
         ILoginMovementsRepository loginMovementsRepository,
         ITenantContext tenantContext,
-        IEventBus eventBus,
+        IEmailConfirmations confirmations,
         IMapper mapper,
-        IOptions<GoogleAuthSettings> settings,
+        IGoogleTokenValidator googleTokens,
         IConfigurationServiceAdapter configurationServiceAdapter,
         IAdminAccessTokenIssuer adminAccessTokenIssuer,
-        IAffiliateAccessTokenIssuer affiliateAccessTokenIssuer,
-        ILogger<GoogleAuthenticationHandler> logger)
+        IAffiliateAccessTokenIssuer affiliateAccessTokenIssuer)
     {
         _affiliateRepository = affiliateRepository;
         _userRepository = userRepository;
         _loginMovementsRepository = loginMovementsRepository;
         _tenantContext = tenantContext;
-        _eventBus = eventBus;
+        _confirmations = confirmations;
         _mapper = mapper;
-        _settings = settings.Value;
+        _googleTokens = googleTokens;
         _configurationServiceAdapter = configurationServiceAdapter;
         _adminAccessTokenIssuer = adminAccessTokenIssuer;
         _affiliateAccessTokenIssuer = affiliateAccessTokenIssuer;
-        _logger = logger;
     }
 
     public async Task<AuthResultDto> Handle(GoogleAuthenticationCommand request, CancellationToken cancellationToken)
     {
-        var payload = await ValidateGoogleToken(request.IdToken);
+        var payload = await _googleTokens.ValidateAsync(request.IdToken);
         if (payload is null)
             return Fail("No fue posible validar la cuenta de Google.");
 
@@ -78,10 +75,10 @@ public class GoogleAuthenticationHandler : IRequestHandler<GoogleAuthenticationC
             return await CompleteAffiliateLogin(request, affiliate, brandId);
 
         affiliate = await _affiliateRepository.GetAffiliateByEmailAsync(email, brandId);
-        if (affiliate is not null)
+        if (affiliate is { EmailVerification: true })
         {
             if (affiliate.Status != 1)
-                return Fail("El usuario existe, pero no está activo.");
+                return Fail(InactiveMessage);
 
             affiliate.GoogleAuthCode = googleSubject;
             affiliate.IsGoogleAuth = true;
@@ -93,10 +90,15 @@ public class GoogleAuthenticationHandler : IRequestHandler<GoogleAuthenticationC
         if (user is not null)
         {
             if (user.Status is false)
-                return Fail("El usuario existe, pero no está activo.");
+                return Fail(InactiveMessage);
 
             return await CompleteAdminLogin(request, user, brandId);
         }
+
+        // Anyone may have opened it with this email, and would keep the password. Recovering it by mail
+        // leaves the account to the owner of the mailbox.
+        if (affiliate is not null)
+            return Fail(affiliate.Status == 1 ? UnconfirmedMessage : InactiveMessage);
 
         if (string.IsNullOrWhiteSpace(request.ReferralUserName))
             return Fail("Esta cuenta de Google no está registrada. Use un enlace de referido para registrarse.");
@@ -126,33 +128,6 @@ public class GoogleAuthenticationHandler : IRequestHandler<GoogleAuthenticationC
             brandConfiguration.ActivateOnRegistration);
 
         return await CompleteAffiliateLogin(request, newAffiliate, brandId);
-    }
-
-    private async Task<GoogleJsonWebSignature.Payload?> ValidateGoogleToken(string idToken)
-    {
-        var clientIds = _settings.ClientIds
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-        if (clientIds.Length == 0)
-        {
-            _logger.LogWarning("GoogleAuth:ClientIds is not configured.");
-            return null;
-        }
-
-        try
-        {
-            return await GoogleJsonWebSignature.ValidateAsync(idToken, new GoogleJsonWebSignature.ValidationSettings
-            {
-                Audience = clientIds
-            });
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Google token validation failed.");
-            return null;
-        }
     }
 
     private async Task<AuthResultDto> CompleteAffiliateLogin(
@@ -234,17 +209,7 @@ public class GoogleAuthenticationHandler : IRequestHandler<GoogleAuthenticationC
         affiliate.VerificationCode = VerificationCodeHelper.GenerateVerificationCode(affiliate.Id);
         await _affiliateRepository.UpdateVerificationCodeAffiliateAsync(affiliate);
 
-        await _eventBus.Publish(new SendEmailEvent(
-            "email_validation",
-            brandId,
-            affiliate.Email,
-            affiliate.Username,
-            new Dictionary<string, string>
-            {
-                { "userName", affiliate.Username },
-                { "verificationCode", affiliate.VerificationCode ?? string.Empty }
-            }));
-
+        await _confirmations.SendAsync(affiliate);
         return affiliate;
     }
 

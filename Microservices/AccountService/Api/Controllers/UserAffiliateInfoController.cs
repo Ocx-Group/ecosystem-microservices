@@ -112,11 +112,13 @@ public class UserAffiliateInfoController : BaseController
         return result is null ? Ok(Fail("The url wasn't created")) : Ok(Success(result));
     }
 
-    [HttpPut("email_confirmation/{userName}")]
-    public async Task<IActionResult> EmailConfirmation(string userName, CancellationToken ct)
+    [HttpPut("email_confirmation/{code}")]
+    public async Task<IActionResult> EmailConfirmation(string code, CancellationToken ct)
     {
-        await _mediator.Send(new EmailConfirmationCommand(userName), ct);
-        return Ok(Success("ok"));
+        // The webs do not read the answer: only an error keeps them from saying that it was confirmed.
+        return await _mediator.Send(new EmailConfirmationCommand(code), ct)
+            ? Ok(Success("ok"))
+            : NotFound(Fail("The link is not valid"));
     }
 
     [HttpPost("authorization_affiliates")]

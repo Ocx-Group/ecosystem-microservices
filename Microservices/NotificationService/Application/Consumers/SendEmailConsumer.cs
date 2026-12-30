@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Ecosystem.Domain.Core.Events;
 using Ecosystem.NotificationService.Application.Adapters;
 using Ecosystem.NotificationService.Domain.Interfaces;
@@ -7,7 +8,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Ecosystem.NotificationService.Application.Consumers;
 
-public class SendEmailConsumer : IConsumer<SendEmailEvent>
+public partial class SendEmailConsumer : IConsumer<SendEmailEvent>
 {
     private readonly IEmailTemplateRepository _templateRepository;
     private readonly IBrandConfigurationReader _brandConfigurationReader;
@@ -61,7 +62,11 @@ public class SendEmailConsumer : IConsumer<SendEmailEvent>
             ["senderName"]   = brand.SenderName
         };
 
-        var htmlBody = ReplacePlaceholders(template.HtmlBody, placeholders);
+        // The templates still write the user name at the end of this link.
+        var source = placeholders.ContainsKey("confirmationCode")
+            ? ConfirmationLink().Replace(template.HtmlBody, "user_confirm/{confirmationCode}")
+            : template.HtmlBody;
+        var htmlBody = ReplacePlaceholders(source, placeholders);
         var subject = ReplacePlaceholders(message.SubjectOverride ?? template.Subject, placeholders);
 
         await _emailService.SendEmailAsync(
@@ -72,6 +77,9 @@ public class SendEmailConsumer : IConsumer<SendEmailEvent>
             brand.SenderName,
             brand.SenderEmail);
     }
+
+    [GeneratedRegex(@"user_confirm/\{(userName|verificationCode)\}")]
+    private static partial Regex ConfirmationLink();
 
     private static string ReplacePlaceholders(string source, Dictionary<string, string> placeholders)
     {

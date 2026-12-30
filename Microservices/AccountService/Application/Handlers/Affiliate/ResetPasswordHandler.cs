@@ -39,6 +39,14 @@ public class ResetPasswordHandler : IRequestHandler<ResetPasswordCommand, bool>
 
         user.Password = PasswordHelper.HashPassword(request.Password);
         user.VerificationCode = null;
+        if (!user.EmailVerification)
+        {
+            // Until now the account was of whoever wrote this email in it, and their Google account may be linked.
+            user.EmailVerification = true;
+            user.GoogleAuthCode = null;
+            user.IsGoogleAuth = false;
+        }
+
         await _repo.UpdateAffiliateAsync(user);
         await _sessions.PasswordChangedAsync(AffiliateAccessTokenIssuer.TokenType, user.Id);
         await _attempts.ForgetAsync(LoginAccounts.Affiliate(user.Id));

@@ -17,7 +17,9 @@ Los secretos solo están en el servidor, en `/opt/ecosystem/secrets`, y en sus c
 
 1. Crear un Droplet desde la última copia (semanal, los domingos) o desde el snapshot, en la misma red privada y
    con la etiqueta `ecosystem-droplet`, que le aplica el firewall. Trae los secretos y los certificados.
-2. Cambiar a su IP los registros A `@` y `www` de los tres dominios y `api` de `ecosystemfx.net`.
+2. Permitirle entrar en la base, que solo admite los servidores e IP de su lista:
+   `doctl databases firewalls append ID_BASE --rule droplet:ID_DROPLET`
+3. Cambiar a su IP los registros A `@` y `www` de los tres dominios y `api` de `ecosystemfx.net`.
 
 La base de datos es aparte y no se pierde con el servidor.
 
@@ -29,5 +31,6 @@ La base de datos es aparte y no se pierde con el servidor.
 - **Ver qué pasa**: `docker compose ps`, `docker compose logs -f wallet-service`, `docker stats`.
 - **Conexiones a la base**: 15 para `wallet-service` y 5 para cada uno de los demás, por la red privada,
   porque la base admite 50 en total. Los topes están al final de `secrets/db.env` y `secrets/db-wallet.env`.
-- **SSH solo admite tu IP.** Si cambia, desde tu equipo:
+- **SSH y la base solo admiten tu IP.** Si cambia, desde tu equipo:
+  `doctl databases firewalls append ID_BASE --rule ip_addr:TU_IP` y
   `doctl compute firewall add-rules ID --inbound-rules "protocol:tcp,ports:22,address:TU_IP/32"`

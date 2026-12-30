@@ -141,8 +141,12 @@ public static class IoCExtension
             Application.Services.LoginAttemptGuard>();
         services.AddScoped<Application.Services.IMasterPasswordVerifier,
             Application.Services.MasterPasswordVerifier>();
+        services.AddSingleton<Application.Services.IGoogleTokenValidator,
+            Application.Services.GoogleTokenValidator>();
         services.AddScoped<Application.Services.IPasswordRecoveryLinks,
             Application.Services.PasswordRecoveryLinks>();
+        services.AddScoped<Application.Services.IEmailConfirmations,
+            Application.Services.EmailConfirmations>();
         services.AddScoped<Application.Services.ISessionStates,
             Application.Services.SessionStates>();
         services.AddScoped<Application.Services.ISecurityCodeVerifier,

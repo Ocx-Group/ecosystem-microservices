@@ -3,12 +3,11 @@ using Ecosystem.AccountService.Application.Adapters;
 using Ecosystem.AccountService.Application.Commands.Affiliate;
 using Ecosystem.AccountService.Application.DTOs;
 using Ecosystem.AccountService.Application.Helpers;
+using Ecosystem.AccountService.Application.Services;
 using Ecosystem.AccountService.Domain.Constants;
 using Ecosystem.AccountService.Domain.Enums;
 using Ecosystem.AccountService.Domain.Interfaces;
 using Ecosystem.AccountService.Domain.Models;
-using Ecosystem.Domain.Core.Bus;
-using Ecosystem.Domain.Core.Events;
 using Ecosystem.Domain.Core.MultiTenancy;
 using MediatR;
 
@@ -18,20 +17,20 @@ public class CreateAffiliateHandler : IRequestHandler<CreateAffiliateCommand, Se
 {
     private readonly IUserAffiliateInfoRepository _repo;
     private readonly ITenantContext _tenantContext;
-    private readonly IEventBus _eventBus;
+    private readonly IEmailConfirmations _confirmations;
     private readonly IMapper _mapper;
     private readonly IConfigurationServiceAdapter _configurationServiceAdapter;
 
     public CreateAffiliateHandler(
         IUserAffiliateInfoRepository repo,
         ITenantContext tenantContext,
-        IEventBus eventBus,
+        IEmailConfirmations confirmations,
         IMapper mapper,
         IConfigurationServiceAdapter configurationServiceAdapter)
     {
         _repo = repo;
         _tenantContext = tenantContext;
-        _eventBus = eventBus;
+        _confirmations = confirmations;
         _mapper = mapper;
         _configurationServiceAdapter = configurationServiceAdapter;
     }
@@ -115,7 +114,8 @@ public class CreateAffiliateHandler : IRequestHandler<CreateAffiliateCommand, Se
             City = request.City,
             BinaryMatrixSide = 1,
             Status = request.Status ?? 0,
-            EmailVerification = true,
+            // Anyone can write the email of somebody else here: the link that is mailed there confirms it.
+            EmailVerification = false,
             AffiliateMode = 1,
             CardIdAuthorization = false,
             Identification = string.Empty,
@@ -136,17 +136,7 @@ public class CreateAffiliateHandler : IRequestHandler<CreateAffiliateCommand, Se
         affiliate.VerificationCode = VerificationCodeHelper.GenerateVerificationCode(affiliate.Id);
         await _repo.UpdateVerificationCodeAffiliateAsync(affiliate);
 
-        // Send email validation via NotificationService
-        await _eventBus.Publish(new SendEmailEvent(
-            "email_validation",
-            brandId,
-            affiliate.Email,
-            affiliate.Username,
-            new Dictionary<string, string>
-            {
-                { "userName", affiliate.Username },
-                { "verificationCode", affiliate.VerificationCode ?? "" }
-            }));
+        await _confirmations.SendAsync(affiliate);
 
         var dto = _mapper.Map<UsersAffiliatesDto>(affiliate);
         return new ServicesResponse { Success = true, Data = dto, Message = "El usuario se registró correctamente.", Code = 200 };

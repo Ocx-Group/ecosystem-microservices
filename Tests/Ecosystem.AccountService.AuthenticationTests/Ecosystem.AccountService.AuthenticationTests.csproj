@@ -20,5 +20,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Microservices\AccountService\Api\Ecosystem.AccountService.Api.csproj" />
     <ProjectReference Include="..\..\Microservices\AccountService\Application\Ecosystem.AccountService.Application.csproj" />
+    <ProjectReference Include="..\..\Microservices\NotificationService\Application\Ecosystem.NotificationService.Application.csproj" />
   </ItemGroup>
 </Project>

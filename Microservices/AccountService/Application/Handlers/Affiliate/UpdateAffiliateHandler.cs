@@ -47,6 +47,13 @@ public class UpdateAffiliateHandler : IRequestHandler<UpdateAffiliateCommand, Us
 
         // An empty value is not a change. The email is kept as sign-up does: that is how it is looked up.
         if (!string.IsNullOrWhiteSpace(request.UserName)) user.Username = request.UserName.Trim();
+        if (IsChange(user.Email, request.Email))
+        {
+            // Nobody has shown yet that they read the new mailbox, and the codes mailed to the old one end here.
+            user.EmailVerification = false;
+            user.VerificationCode = null;
+        }
+
         if (!string.IsNullOrWhiteSpace(request.Email)) user.Email = request.Email.Trim().ToLower();
         user.Status = request.Status ?? user.Status;
         user.Name = request.Name ?? user.Name;

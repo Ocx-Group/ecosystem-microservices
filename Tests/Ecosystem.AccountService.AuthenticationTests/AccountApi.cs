@@ -16,6 +16,7 @@ using Ecosystem.Domain.Core.Bus;
 using Ecosystem.Domain.Core.Caching;
 using Ecosystem.Domain.Core.Events;
 using Ecosystem.Infra.IoC.MultiTenancy;
+using Google.Apis.Auth;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -126,6 +127,11 @@ public sealed class AccountApi : IAsyncLifetime
         Replace<ITicketRepository>(builder.Services, AnswerTickets);
         Replace<ITicketMessageRepository>(builder.Services, AnswerTicketMessages);
         Replace<IBlockchainService>(builder.Services, (_, _) => Task.FromResult(true));
+        Replace<IGoogleTokenValidator>(builder.Services, (_, args) => Task.FromResult<GoogleJsonWebSignature.Payload?>(
+            new GoogleJsonWebSignature.Payload
+            {
+                Email = (string)args[0]!, EmailVerified = true, Subject = $"subject-of-{args[0]}", GivenName = "Nombre",
+            }));
         Replace<IConfigurationServiceAdapter>(builder.Services, (method, _) =>
             typeof(Task).GetMethod(nameof(Task.FromResult))!
                 .MakeGenericMethod(method.ReturnType.GenericTypeArguments[0])
@@ -184,6 +190,14 @@ public sealed class AccountApi : IAsyncLifetime
     public Task<JObject> LoginAsync(string userName, string password, string? address = null, string? ipAddress = null)
         => SendAsync("POST", "auth/login", new { userName, password, ipAddress }, address: address);
 
+    /// <summary>With the Google account of that mailbox.</summary>
+    public Task<JObject> GoogleLoginAsync(string email, object? signUp = null)
+    {
+        var request = JObject.FromObject(signUp ?? new { });
+        request["idToken"] = email;
+        return SendAsync("POST", "auth/google", request);
+    }
+
     public string SessionOf(UsersAffiliate affiliate)
         => _service.Services.GetRequiredService<IAffiliateAccessTokenIssuer>().Issue(affiliate);
 
@@ -200,6 +214,7 @@ public sealed class AccountApi : IAsyncLifetime
         Password = Hash(password), Name = "Nombre", LastName = "Apellido", Phone = "555", Identification = "ID-77",
         Address = "Calle 1", Sponsor = 3, SecurityPin = "pin-4321", SecretQuestion = "secret-question",
         SecretAnswer = "secret-answer", GoogleAuthCode = $"google-{id}", ActivationDate = new DateTime(2026, 1, 2),
+        EmailVerification = true, StatusActivation = "Aprobación_Pendiente",
         CountryNavigation = new Country { Id = 1, Name = "Panamá" },
     };
 
@@ -216,6 +231,13 @@ public sealed class AccountApi : IAsyncLifetime
                 return Affiliates.Find(row => row.Id == (int)args[0]!);
             case nameof(IUserAffiliateInfoRepository.GetAffiliateByEmailAsync):
                 return Affiliates.Find(row => row.Email == (string)args[0]!);
+            case nameof(IUserAffiliateInfoRepository.GetAffiliateByGoogleAuthCodeAsync):
+                return Affiliates.Find(row => row.Status == 1 && row.GoogleAuthCode == (string)args[0]!);
+            case nameof(IUserAffiliateInfoRepository.CreateAffiliateAsync):
+                var created = (UsersAffiliate)args[0]!;
+                created.Id = Affiliates.Rows.Max(row => row.Id) + 1;
+                Affiliates.Add(created);
+                return Task.FromResult(created);
             case nameof(IUserAffiliateInfoRepository.GetAffiliateByUserNameAsync):
                 return Affiliates.Find(row => row.Username.Equals((string)args[0]!, StringComparison.OrdinalIgnoreCase));
             case nameof(IUserAffiliateInfoRepository.GetAffiliateByUserNameAuthAsync):
@@ -307,6 +329,8 @@ public sealed class AccountApi : IAsyncLifetime
         {
             case nameof(IUserRepository.GetUserByUserNameAsync):
                 return Users.Find(row => row.Username == (string)args[0]!);
+            case nameof(IUserRepository.GetUserByEmailAsync):
+                return Users.Find(row => row.Email == (string)args[0]!);
             case nameof(IUserRepository.GetUserByIdAsync):
                 return Users.Find(row => row.Id == (int)args[0]! && row.BrandId == (long)args[1]!);
             case nameof(IUserRepository.UpdateUserAsync):
@@ -356,6 +380,8 @@ public sealed class AccountApi : IAsyncLifetime
 
         public Task<T?> Find(Func<T, bool> matches)
             => Task.FromResult(Rows.FirstOrDefault(matches) is { } row ? (T?)Clone.Invoke(row, null) : null);
+
+        public void Add(T row) => Rows.Add((T)Clone.Invoke(row, null)!);
 
         public void Save(T changed, Predicate<T> matches)
             => Rows[Rows.FindIndex(matches)] = (T)Clone.Invoke(changed, null)!;
