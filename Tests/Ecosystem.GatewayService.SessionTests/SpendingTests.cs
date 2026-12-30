@@ -20,6 +20,7 @@ using Ecosystem.WalletService.Domain.CustomModels;
 using Ecosystem.WalletService.Domain.DTOs.ProductWalletDto;
 using Ecosystem.WalletService.Domain.Interfaces;
 using Ecosystem.WalletService.Domain.Models;
+using Ecosystem.WalletService.Domain.Requests.CoinPayRequest;
 using Ecosystem.WalletService.Domain.Requests.ConPaymentRequest;
 using Ecosystem.WalletService.Domain.Requests.WalletRequest;
 using Ecosystem.WalletService.Domain.Requests.WalletRequestRequest;
@@ -40,6 +41,8 @@ public sealed class SpendingTests
     private decimal _balance = 100;
     private decimal _requested;
     private int _channels;
+    private CreateChannelRequest? _channel;
+    private long _brand = 1;
     private int? _panelUser;
     private Action? _onRead;
 
@@ -190,6 +193,33 @@ public sealed class SpendingTests
         Assert.Equal(1, _channels);
     }
 
+    /// <summary>The prices are in dollars. ecosystem-web names neither the currency nor the network.</summary>
+    [Theory]
+    [InlineData(19, 56, 2, 56)]
+    [InlineData(19, 202, 1, 202)]
+    [InlineData(0, 0, 1, 99)]
+    [InlineData(0, 0, 2, 56)]
+    public async Task CoinPayPurchase_IsAlwaysOpenedInUsdt(int currency, int network, long brand, int openedNetwork)
+    {
+        _brand = brand;
+
+        Assert.NotNull(await OpenCoinPayAsync(100, 1, currency, network));
+
+        Assert.Equal((19, openedNetwork), (_channel!.IdCurrency, _channel.IdNetwork));
+    }
+
+    /// <summary>Opening it in USDT instead would show the buyer an address that does not take what they are sending.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(5)]
+    [InlineData(-19)]
+    public async Task CoinPayPurchase_InAnotherCurrency_IsNotOpened(int currency)
+    {
+        Assert.Null(await OpenCoinPayAsync(100, 1, currency, 1));
+
+        Assert.Equal(0, _channels);
+    }
+
     // ---- Administrative credit
 
     [Theory]
@@ -243,15 +273,19 @@ public sealed class SpendingTests
     /// <summary>The same purchase with both providers.</summary>
     private async Task OpenPurchasesAsync(int amount, int quantity)
     {
-        await new CreateCoinPayChannelHandler(
+        await OpenCoinPayAsync(amount, quantity);
+        await OpenCoinPaymentsAsync(amount, quantity, "https://wallet.example.com/api/v1/ConPayments/coinPaymentsIPN");
+    }
+
+    private Task<CreateChannelResponse?> OpenCoinPayAsync(int amount, int quantity, int currency = 0, int network = 0)
+        => new CreateCoinPayChannelHandler(
                 Fake<ICoinPayAdapter>(), Fake<ITransactionRepository>(), Products(), Fake<ITenantContext>(),
                 NullLogger<CreateCoinPayChannelHandler>.Instance)
             .Handle(new CreateCoinPayChannelCommand
             {
-                AffiliateId = 1009, Amount = amount, Products = [new ProductRequest { ProductId = 50, Quantity = quantity }],
+                AffiliateId = 1009, Amount = amount, IdCurrency = currency, IdNetwork = network,
+                Products = [new ProductRequest { ProductId = 50, Quantity = quantity }],
             }, CancellationToken.None);
-        await OpenCoinPaymentsAsync(amount, quantity, "https://wallet.example.com/api/v1/ConPayments/coinPaymentsIPN");
-    }
 
     private Task OpenCoinPaymentsAsync(int amount, int quantity, string noticeAddress)
         => new CreateCoinPaymentHandler(
@@ -307,7 +341,18 @@ public sealed class SpendingTests
             case nameof(IMapper.Map) when method.ReturnType == typeof(ConPaymentRequest):
                 var command = (CreateCoinPaymentCommand)args[0]!;
                 return new ConPaymentRequest { Amount = command.Amount, ItemNumber = command.ItemNumber, Products = command.Products };
+            case "get_" + nameof(ITenantContext.TenantId):
+                return _brand;
             case nameof(ICoinPayAdapter.CreateChannel):
+                _channels++;
+                _channel = (CreateChannelRequest)args[0]!;
+                return Task.FromResult<CreateChannelResponse?>(new CreateChannelResponse
+                {
+                    StatusCode = 1, Data = new ChannelData { Id = 1, IdExternalIdentification = 4711, Address = "0xabc" },
+                });
+            case nameof(ITransactionRepository.CreateTransaction):
+            case nameof(ITransactionRepository.UpdateTransactionAsync):
+                return Task.FromResult((Transaction?)args[0]);
             case nameof(ICoinPaymentsAdapter.CreatePayment):
                 _channels++;
                 break;

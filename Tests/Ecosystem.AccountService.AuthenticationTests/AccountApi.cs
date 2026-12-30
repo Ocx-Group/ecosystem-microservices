@@ -80,6 +80,8 @@ public sealed class AccountApi : IAsyncLifetime
         {
             EnvironmentName = Environments.Production,
             ContentRootPath = Directory.CreateTempSubdirectory("account-tests-").FullName,
+            // The system only allows so many watches, and each test starts a service.
+            Args = ["--hostBuilder:reloadConfigOnChange=false"],
         });
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -160,7 +162,8 @@ public sealed class AccountApi : IAsyncLifetime
 
     /// <summary>Sends the request as the webs do and returns the answer they would read.</summary>
     public async Task<JObject> SendAsync(
-        string method, string path, object? body = null, string? sessionToken = null, string? address = null)
+        string method, string path, object? body = null, string? sessionToken = null, string? address = null,
+        int? panelUser = null)
     {
         using var request = new HttpRequestMessage(new HttpMethod(method), "/api/v1/" + path);
         if (body is not null)
@@ -168,6 +171,8 @@ public sealed class AccountApi : IAsyncLifetime
                 JsonConvert.SerializeObject(body), Encoding.UTF8, new MediaTypeHeaderValue("application/json"));
         if (sessionToken is not null) request.Headers.Add("X-Session-Token", sessionToken);
         if (address is not null) request.Headers.Add("X-Real-IP", address);
+        // Whoever the gateway says that has the session.
+        if (panelUser is not null) request.Headers.Add("X-Session-Panel-User", panelUser.ToString());
         using var response = await Client.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
         Assert.True(response.IsSuccessStatusCode, $"{method} {path}: {(int)response.StatusCode} {text}");

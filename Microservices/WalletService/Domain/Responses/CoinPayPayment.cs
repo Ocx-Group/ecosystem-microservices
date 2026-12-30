@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Text.Json;
+using Ecosystem.WalletService.Domain.Constants;
 
 namespace Ecosystem.WalletService.Domain.Responses;
 
 /// <summary>What CoinPay itself says about a payment, read when a notice claims that it was paid.</summary>
 /// <param name="Values">Every text and number of the answer: that is where the purchase is recognised.</param>
-public sealed record CoinPayPayment(int StatusId, decimal Amount, IReadOnlySet<string> Values)
+/// <param name="IsUsdt">Whether the amount is in USDT. Null when the answer does not name the currency.</param>
+public sealed record CoinPayPayment(int StatusId, decimal Amount, IReadOnlySet<string> Values, bool? IsUsdt)
 {
     /// <summary>True when the payment belongs to the purchase with this deposit address or reference.</summary>
     public bool Mentions(params string?[] candidates)
@@ -30,7 +32,7 @@ public sealed record CoinPayPayment(int StatusId, decimal Amount, IReadOnlySet<s
 
             var values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             Collect(payment, values);
-            return new CoinPayPayment((int)statusId, amount, values);
+            return new CoinPayPayment((int)statusId, amount, values, ReadIsUsdt(Find(payment, "currency")));
         }
         catch (JsonException)
         {
@@ -38,10 +40,10 @@ public sealed record CoinPayPayment(int StatusId, decimal Amount, IReadOnlySet<s
         }
     }
 
-    private static JsonElement? Find(JsonElement element, string name)
+    private static JsonElement? Find(JsonElement? element, string name)
     {
-        if (element.ValueKind != JsonValueKind.Object) return null;
-        foreach (var property in element.EnumerateObject())
+        if (element is not { ValueKind: JsonValueKind.Object } parent) return null;
+        foreach (var property in parent.EnumerateObject())
             if (property.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) return property.Value;
         return null;
     }
@@ -53,6 +55,17 @@ public sealed record CoinPayPayment(int StatusId, decimal Amount, IReadOnlySet<s
             text.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var value) => value,
         _ => null,
     };
+
+    /// <summary>The currency comes as an object, or as its number or code alone.</summary>
+    private static bool? ReadIsUsdt(JsonElement? currency)
+    {
+        var id = currency is { ValueKind: JsonValueKind.Object } details ? Find(details, "id") : currency;
+        return CoinPayConstants.IsUsdt(
+            ReadNumber(id), ReadText(currency), ReadText(Find(currency, "code")), ReadText(Find(currency, "name")));
+    }
+
+    private static string? ReadText(JsonElement? element)
+        => element is { ValueKind: JsonValueKind.String } text ? text.GetString() : null;
 
     private static void Collect(JsonElement element, HashSet<string> values)
     {

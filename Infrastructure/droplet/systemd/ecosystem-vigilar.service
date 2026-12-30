@@ -1,0 +1,8 @@
+[Unit]
+Description=Reiniciar servicios de Ecosystem que no responden
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ecosystem/vigilar.sh

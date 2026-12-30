@@ -1,0 +1,47 @@
+{
+	email {$ACME_EMAIL}
+	servers {
+		protocols h1 h2
+	}
+}
+
+# Con los archivos de /certs. Se uso en la mudanza, antes del cambio de DNS.
+(tls_copiado) {
+	tls /certs/{args[0]}.crt /certs/{args[0]}.key
+}
+
+# Despues del cambio de DNS: Caddy los pide a Let's Encrypt y los renueva solo.
+(tls_automatico) {
+	tls {$ACME_EMAIL}
+}
+
+(sitio) {
+	import tls_{$MODO_TLS} {args[0]}
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+}
+
+api.ecosystemfx.net {
+	import sitio gateway-tls
+	request_body {
+		max_size 50MB
+	}
+	reverse_proxy gateway-service:8080 {
+		# El gateway limita los intentos por esta cabecera: hay que pisar siempre la que mande el cliente.
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+ecosystemfx.net, www.ecosystemfx.net {
+	import sitio ecosystem-web-tls
+	reverse_proxy ecosystem-web:80
+}
+
+recycoin.net, www.recycoin.net {
+	import sitio recycoin-web-tls
+	reverse_proxy recycoin-web:80
+}
+
+recybotia.com, www.recybotia.com {
+	import sitio recybot-web-tls
+	reverse_proxy recybot-web:80
+}

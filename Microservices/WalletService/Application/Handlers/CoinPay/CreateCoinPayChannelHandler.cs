@@ -46,6 +46,15 @@ public class CreateCoinPayChannelHandler : IRequestHandler<CreateCoinPayChannelC
     {
         var brandId = _tenantContext.TenantId;
 
+        // The products are priced in dollars, so they are paid in USDT. A page that names no currency means that one.
+        if (request.IdCurrency is not (0 or Constants.UsdtIdCurrency))
+        {
+            _logger.LogWarning(
+                "CoinPay purchase rejected for affiliate {AffiliateId}: currency {IdCurrency} is not USDT",
+                request.AffiliateId, request.IdCurrency);
+            return null;
+        }
+
         if (!await _productValidator.IsPaidBy(request.Amount, request.Products, brandId))
         {
             _logger.LogWarning(
@@ -58,8 +67,8 @@ public class CreateCoinPayChannelHandler : IRequestHandler<CreateCoinPayChannelC
 
         var channelRequest = new CreateChannelRequest
         {
-            IdCurrency = request.IdCurrency,
-            IdNetwork = request.IdNetwork,
+            IdCurrency = Constants.UsdtIdCurrency,
+            IdNetwork = request.IdNetwork > 0 ? request.IdNetwork : CoinPayConstants.UsdtNetworkOf(brandId),
             IdExternalIdentification = externalIdentification,
             TagName = request.TagName
         };

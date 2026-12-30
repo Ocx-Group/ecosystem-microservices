@@ -6,11 +6,10 @@
 # 'main'. Las condiciones de este archivo evitan errores; quien frena a alguien que
 # edite el workflow es el environment.
 #
-# Flujo GitOps con ArgoCD Image Updater (sin commits a git desde CI):
+# El servidor se actualiza solo (ver Infrastructure/droplet/README.md):
 #   1. Build & push de las 7 imagenes Docker con tag :sha-XXXXXXXX + :latest
-#   2. ArgoCD Image Updater detecta el nuevo tag en DOCR (~2 min) y patchea
-#      las Applications via API (write-back-method=argocd) — NO commits a git.
-#   3. ArgoCD sincroniza automaticamente los deployments.
+#   2. Cada 2 minutos el servidor busca imagenes nuevas, aplica las migraciones
+#      pendientes y cambia los servicios. Desde aqui no se entra al servidor.
 #
 # La infraestructura no se toca aqui: ver terraform.yml, que solo se lanza a mano.
 # =============================================================================
@@ -31,8 +30,6 @@ concurrency:
 
 env:
   REGISTRY: registry.digitalocean.com/ocx-registry
-  K8S_NAMESPACE: ecosystem
-  CLUSTER_NAME: ecosystem-prod-k8s
 
 defaults:
   run:
@@ -210,63 +207,35 @@ jobs:
           cache-to: type=registry,ref=${{ env.REGISTRY }}/notification-service:buildcache,mode=max
 
   # ===========================================================================
-  # JOB 2 — Esperar a ArgoCD Image Updater y verificar rollout
-  # No hace kubectl set image ni git push: solo observa.
+  # JOB 2 — Comprobar que la API responde despues de actualizarse
+  # No comprueba que version corre: la API no la publica.
   # ===========================================================================
   verify-deployment:
-    name: Verify Deployment via ArgoCD Image Updater
+    name: Verify the API responds
     runs-on: ubuntu-latest
-    environment: production
     needs: build-and-push
-    env:
-      VERSION: ${{ needs.build-and-push.outputs.version }}
+    timeout-minutes: 15
 
     steps:
-      - name: Install doctl
-        uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
-        with:
-          token: ${{ secrets.DO_TOKEN }}
+      - name: Give the server time to update
+        run: sleep 240
 
-      - name: Configure kubectl
-        run: doctl kubernetes cluster kubeconfig save ${{ env.CLUSTER_NAME }}
-
-      - name: Wait for Image Updater to detect new tag
+      - name: Check the API and its services
         run: |
-          echo "Esperando a que ArgoCD Image Updater detecte el tag ${VERSION} en DOCR..."
-          echo "(polling cada 15s, hasta 5 min)"
-
-          DEPLOY="account-service"  # canario: si este se actualiza, los demas siguen
-          for i in $(seq 1 20); do
-            IMAGE=$(kubectl get deployment $DEPLOY -n ${{ env.K8S_NAMESPACE }} \
-              -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "none")
-            echo "  [$i/20] $DEPLOY image = $IMAGE"
-            if echo "$IMAGE" | grep -q ":${VERSION}$"; then
-              echo "Image Updater detecto el tag. Continuando."
-              break
+          OK=0
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 10 -o /dev/null https://api.ecosystemfx.net/health/downstream; then
+              OK=$((OK + 1))
+              echo "  [$i/30] responde ($OK seguidas)"
+              if [ "$OK" -ge 3 ]; then exit 0; fi
+            else
+              OK=0
+              echo "  [$i/30] todavia no responde"
             fi
-            if [ "$i" = "20" ]; then
-              echo "::warning::Timeout esperando Image Updater. Revisar:"
-              echo "  kubectl logs -n argocd -l app.kubernetes.io/name=argocd-image-updater --tail=50"
-              exit 0
-            fi
-            sleep 15
+            sleep 10
           done
-
-      - name: Verify rollouts
-        run: |
-          SERVICES=(gateway-service account-service wallet-service inventory-service configuration-service notification-service)
-          FAILED=()
-          for S in "${SERVICES[@]}"; do
-            echo "==> $S"
-            if ! kubectl rollout status deployment/$S -n ${{ env.K8S_NAMESPACE }} --timeout=180s; then
-              FAILED+=("$S")
-            fi
-          done
-          if [ ${#FAILED[@]} -gt 0 ]; then
-            echo "::error::Rollouts fallidos: ${FAILED[*]}"
-            exit 1
-          fi
-          echo "Todos los servicios desplegaron con tag ${VERSION}."
+          echo "::error::La API no responde. En el servidor: journalctl -u ecosystem-actualizar -n 50"
+          exit 1
 
   # ===========================================================================
   # JOB 3 — Crear GitHub Release
@@ -301,7 +270,7 @@ jobs:
             - `notification-service:${{ needs.build-and-push.outputs.version }}`
             - `migrator:${{ needs.build-and-push.outputs.version }}`
 
-            Deployments updated automatically by ArgoCD Image Updater.
+            The server updates itself within about 2 minutes.
           generate_release_notes: true
           make_latest: true
         env:

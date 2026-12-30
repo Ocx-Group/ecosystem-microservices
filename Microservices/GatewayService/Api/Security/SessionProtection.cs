@@ -43,16 +43,50 @@ public static class SessionProtection
     private const string QueryTokenName = "access_token";
 
     public const string Scheme = "Session";
+
+    /// <summary>The administrators of the panel.</summary>
     private const string AdminPolicy = "admin-session";
+
+    /// <summary>The screens of purchases, which the menu also shows to the subadministrator.</summary>
+    private const string PurchasesPolicy = "purchases-session";
+
+    /// <summary>Every panel user: what the first screen shows, which has no role.</summary>
+    private const string PanelPolicy = "panel-session";
+
+    /// <summary>Panel users reach their own user. The administrators, all of them.</summary>
+    private const string PanelOwnerPolicy = "panel-owner-session";
+
+    /// <summary>Any session, of the panel or of an affiliate.</summary>
     private const string AnyUserPolicy = "user-session";
+
+    /// <summary>Affiliates, and the administrators on their behalf.</summary>
+    private const string AffiliatePolicy = "affiliate-session";
+
+    /// <summary>Affiliates reach their own account. The administrators, all of them.</summary>
     private const string OwnerPolicy = "owner-session";
+
     private const string AccountId = "accountId";
     private const string CatchAll = "{**catch-all}";
+
+    /// <summary>The names of the roles as the menu of the panel compares them.</summary>
+    private static readonly string[] Administrators = ["Administrador", "SUPER_ADMIN"];
+
+    private static readonly Dictionary<string, SessionRequirement> Policies = new()
+    {
+        [AdminPolicy] = new(),
+        [PurchasesPolicy] = new() { PanelRoles = [.. Administrators, "subAdministrador"] },
+        [PanelPolicy] = new() { PanelRoles = null },
+        [PanelOwnerPolicy] = new() { PanelRoles = null, OwnAccountOnly = true },
+        [AnyUserPolicy] = new() { Affiliates = true, PanelRoles = null },
+        [AffiliatePolicy] = new() { Affiliates = true },
+        [OwnerPolicy] = new() { Affiliates = true, OwnAccountOnly = true },
+    };
 
     /// <summary>
     /// Owner routes mark where the account goes with {accountId}, either in the path or in the query.
     /// Where it goes inside the body, the service checks it: see OwnAccountOnlyAttribute.
     /// The ticket chat takes its policy from appsettings.json.
+    /// What each role of the panel reaches is what its menu shows, in sidebar-admin-items.ts of the webs.
     /// </summary>
     private static readonly (string Method, string Path, string Policy)[] Routes =
     [
@@ -61,40 +95,40 @@ public static class SessionProtection
         ("POST", "/api/{version}/conPayments/createMassWithdrawal", AdminPolicy),
         ("POST", "/api/{version}/wallet/createCreditAdmin", AdminPolicy),
         ("POST", "/api/{version}/wallet/payWithMyBalanceAdmin", AdminPolicy),
-        ("POST", "/api/{version}/wallet/rejectOrCancelRevertDebitTransaction", AdminPolicy),
+        ("POST", "/api/{version}/wallet/rejectOrCancelRevertDebitTransaction", PurchasesPolicy),
         ("DELETE", "/api/{version}/wallet/{id}", AdminPolicy),
         ("POST", "/api/{version}/walletModel1A/createServiceBalanceAdmin", AdminPolicy),
         ("POST", "/api/{version}/walletModel1B/createServiceBalanceAdmin", AdminPolicy),
         ("POST", "/api/{version}/walletRequest/processOption", AdminPolicy),
         ("POST", "/api/{version}/walletRequest/administrativePaymentAsync", AdminPolicy),
-        ("POST", "/api/{version}/paymentTransaction/confirmPayment", AdminPolicy),
-        ("POST", "/api/{version}/invoice/processAndReturnBalancesForModels1A1B2", AdminPolicy),
+        ("POST", "/api/{version}/paymentTransaction/confirmPayment", PurchasesPolicy),
+        ("POST", "/api/{version}/invoice/processAndReturnBalancesForModels1A1B2", PurchasesPolicy),
         ("POST", "/api/{version}/invoice/handleDebitTransaction", AdminPolicy),
         ("POST", "/api/{version}/invoice/revertCoinPaymentTransactions", AdminPolicy),
 
         // What affiliates pay, buy and withdraw.
-        ("POST", "/api/{version}/wallet/payWithMyBalance", AnyUserPolicy),
-        ("POST", "/api/{version}/wallet/payWithMyBalanceForOthers", AnyUserPolicy),
-        ("POST", "/api/{version}/wallet/payWithMyBalanceModel2", AnyUserPolicy),
-        ("POST", "/api/{version}/wallet/payMembershipWithMyBalance", AnyUserPolicy),
-        ("POST", "/api/{version}/wallet/payWithMyBalanceCourses", AnyUserPolicy),
-        ("POST", "/api/{version}/wallet/transferBalance", AnyUserPolicy),
-        ("POST", "/api/{version}/wallet/transferBalanceForNewAffiliates", AnyUserPolicy),
-        ("POST", "/api/{version}/walletModel1A/payWithMyBalance1A", AnyUserPolicy),
-        ("POST", "/api/{version}/walletModel1A/payWithMyServiceBalance", AnyUserPolicy),
-        ("POST", "/api/{version}/walletModel1B/payWithMyBalance1B", AnyUserPolicy),
-        ("POST", "/api/{version}/walletModel1B/payWithMyServiceBalance", AnyUserPolicy),
-        ("POST", "/api/{version}/walletRequest", AnyUserPolicy),
-        ("POST", "/api/{version}/walletRequest/createWalletRequestRevert", AnyUserPolicy),
-        ("POST", "/api/{version}/matrixQualification/process_direct_payment_matrix_activation_async", AnyUserPolicy),
-        ("POST", "/api/{version}/paymentTransaction", AnyUserPolicy),
-        ("POST", "/api/{version}/coinPay/createTransaction", AnyUserPolicy),
-        ("POST", "/api/{version}/coinPay/createChannel", AnyUserPolicy),
-        ("GET", "/api/{version}/coinPay/getNetworksByIdCurrency", AnyUserPolicy),
-        ("GET", "/api/{version}/coinPay/getTransactionByReference", AnyUserPolicy),
-        ("POST", "/api/{version}/conPayments/createPayment", AnyUserPolicy),
-        ("GET", "/api/{version}/conPayments/getTransactionInfo", AnyUserPolicy),
-        ("POST", "/api/{version}/pagadito/create_transaction", AnyUserPolicy),
+        ("POST", "/api/{version}/wallet/payWithMyBalance", AffiliatePolicy),
+        ("POST", "/api/{version}/wallet/payWithMyBalanceForOthers", AffiliatePolicy),
+        ("POST", "/api/{version}/wallet/payWithMyBalanceModel2", AffiliatePolicy),
+        ("POST", "/api/{version}/wallet/payMembershipWithMyBalance", AffiliatePolicy),
+        ("POST", "/api/{version}/wallet/payWithMyBalanceCourses", AffiliatePolicy),
+        ("POST", "/api/{version}/wallet/transferBalance", AffiliatePolicy),
+        ("POST", "/api/{version}/wallet/transferBalanceForNewAffiliates", AffiliatePolicy),
+        ("POST", "/api/{version}/walletModel1A/payWithMyBalance1A", AffiliatePolicy),
+        ("POST", "/api/{version}/walletModel1A/payWithMyServiceBalance", AffiliatePolicy),
+        ("POST", "/api/{version}/walletModel1B/payWithMyBalance1B", AffiliatePolicy),
+        ("POST", "/api/{version}/walletModel1B/payWithMyServiceBalance", AffiliatePolicy),
+        ("POST", "/api/{version}/walletRequest", AffiliatePolicy),
+        ("POST", "/api/{version}/walletRequest/createWalletRequestRevert", AffiliatePolicy),
+        ("POST", "/api/{version}/matrixQualification/process_direct_payment_matrix_activation_async", AffiliatePolicy),
+        ("POST", "/api/{version}/paymentTransaction", AffiliatePolicy),
+        ("POST", "/api/{version}/coinPay/createTransaction", AffiliatePolicy),
+        ("POST", "/api/{version}/coinPay/createChannel", AffiliatePolicy),
+        ("GET", "/api/{version}/coinPay/getNetworksByIdCurrency", AffiliatePolicy),
+        ("GET", "/api/{version}/coinPay/getTransactionByReference", AffiliatePolicy),
+        ("POST", "/api/{version}/conPayments/createPayment", AffiliatePolicy),
+        ("GET", "/api/{version}/conPayments/getTransactionInfo", AffiliatePolicy),
+        ("POST", "/api/{version}/pagadito/create_transaction", AffiliatePolicy),
 
         // Their balances, invoices and history.
         ("GET", "/api/{version}/wallet/getBalanceInformationByAffiliateId/{accountId}", OwnerPolicy),
@@ -106,25 +140,25 @@ public static class SessionProtection
         ("GET", "/api/{version}/userStatistics/{accountId}", OwnerPolicy),
         ("GET", "/api/{version}/invoice/getAllInvoicesByUserId?id={accountId}", OwnerPolicy),
         ("GET", "/api/{version}/matrixQualification/has-reached-withdrawal-limit?userId={accountId}", OwnerPolicy),
-        ("GET", "/api/{version}/invoice/create_invoice", AnyUserPolicy),
-        ("GET", "/api/{version}/invoice/create_invoice_by_reference", AnyUserPolicy),
+        ("GET", "/api/{version}/invoice/create_invoice", AffiliatePolicy),
+        ("GET", "/api/{version}/invoice/create_invoice_by_reference", AffiliatePolicy),
 
         // Balances, purchases and withdrawals of everyone.
         ("GET", "/api/{version}/wallet/getAllWallets", AdminPolicy),
         ("GET", "/api/{version}/wallet/getWalletsRequest", AdminPolicy),
         ("GET", "/api/{version}/wallet/{id}", AdminPolicy),
         ("GET", "/api/{version}/wallet/getWalletByUserId/{id}", AdminPolicy),
-        ("GET", "/api/{version}/wallet/getBalanceInformationAdmin", AdminPolicy),
+        ("GET", "/api/{version}/wallet/getBalanceInformationAdmin", PanelPolicy),
         ("GET", "/api/{version}/wallet/getAllAffiliatesWithPositiveBalance", AdminPolicy),
         ("POST", "/api/{version}/wallet/removeKeys", AdminPolicy),
         ("GET", "/api/{version}/walletRequest/getAllWalletsRequests", AdminPolicy),
-        ("GET", "/api/{version}/walletRequest/getAllWalletRequestRevertTransaction", AdminPolicy),
-        ("GET", "/api/{version}/paymentTransaction/getAllWireTransfer", AdminPolicy),
-        ("GET", "/api/{version}/invoice/getAllInvoices", AdminPolicy),
-        ("GET", "/api/{version}/invoice/getMonthlyPurchasesSummary", AdminPolicy),
+        ("GET", "/api/{version}/walletRequest/getAllWalletRequestRevertTransaction", PurchasesPolicy),
+        ("GET", "/api/{version}/paymentTransaction/getAllWireTransfer", PurchasesPolicy),
+        ("GET", "/api/{version}/invoice/getAllInvoices", PurchasesPolicy),
+        ("GET", "/api/{version}/invoice/getMonthlyPurchasesSummary", PanelPolicy),
         ("GET", "/api/{version}/invoice/getAllInvoicesForTradingAcademyPurchases", AdminPolicy),
-        ("GET", "/api/{version}/invoice/getAllInvoicesForModelOneAndTwo", AdminPolicy),
-        ("GET", "/api/{version}/invoice/exportToExcel", AdminPolicy),
+        ("GET", "/api/{version}/invoice/getAllInvoicesForModelOneAndTwo", PurchasesPolicy),
+        ("GET", "/api/{version}/invoice/exportToExcel", PurchasesPolicy),
         ("GET", "/api/{version}/invoiceDetail/getAllInvoicesDetails", AdminPolicy),
         ("GET", "/api/{version}/resultsEcoPool/getAllResultsEcoPool", AdminPolicy),
         ("GET", "/api/{version}/walletHistory/getAllWalletsHistories", AdminPolicy),
@@ -189,12 +223,12 @@ public static class SessionProtection
         ("DELETE", "/api/{version}/product/{id}", AdminPolicy),
 
         // Settings of the business. Affiliates only read what their screens show.
-        ("GET", "/api/{version}/configuration/get_general_configuration", AnyUserPolicy),
-        ("GET", "/api/{version}/configuration/get_withdrawals_wallet_configuration", AnyUserPolicy),
-        ("GET", "/api/{version}/matrixConfiguration/get_all_matrix_configurations", AnyUserPolicy),
-        ("GET", "/api/{version}/matrixConfiguration/get_matrix_configuration", AnyUserPolicy),
-        ("GET", "/api/{version}/grading", AnyUserPolicy),
-        ("GET", "/api/{version}/grading/get_grading", AnyUserPolicy),
+        ("GET", "/api/{version}/configuration/get_general_configuration", AffiliatePolicy),
+        ("GET", "/api/{version}/configuration/get_withdrawals_wallet_configuration", AffiliatePolicy),
+        ("GET", "/api/{version}/matrixConfiguration/get_all_matrix_configurations", AffiliatePolicy),
+        ("GET", "/api/{version}/matrixConfiguration/get_matrix_configuration", AffiliatePolicy),
+        ("GET", "/api/{version}/grading", AffiliatePolicy),
+        ("GET", "/api/{version}/grading/get_grading", AffiliatePolicy),
         ("POST", "/api/{version}/configuration/matrix_configuration", AdminPolicy),
         ("GET", "/api/{version}/configuration/get_matrix_configuration", AdminPolicy),
         ("POST", "/api/{version}/configuration/product_configuration", AdminPolicy),
@@ -253,25 +287,25 @@ public static class SessionProtection
         ("GET", "/api/{version}/affiliateAddress/getAffiliateAddressByAffiliateId/{accountId}", OwnerPolicy),
         ("GET", "/api/{version}/affiliateBtc/get_affiliate_btc_by_affiliate_id/{accountId}", OwnerPolicy),
         ("GET", "/api/{version}/ticket/getAllTickets/{accountId}", OwnerPolicy),
-        ("POST", "/api/{version}/affiliateAddress", AnyUserPolicy),
-        ("POST", "/api/{version}/affiliateBtc", AnyUserPolicy),
-        ("PUT", "/api/{version}/affiliateBtc", AnyUserPolicy),
-        ("POST", "/api/{version}/userAffiliateInfo/validationCode", AnyUserPolicy),
-        ("POST", "/api/{version}/ticket", AnyUserPolicy),
-        ("GET", "/api/{version}/ticketCategories/get_all", AnyUserPolicy),
-        ("POST", "/api/{version}/matrix/get_matrix_tree", AnyUserPolicy),
-        ("GET", "/api/{version}/matrix/uni_level", AnyUserPolicy),
-        ("GET", "/api/{version}/leaderBoard/model4/getTree", AnyUserPolicy),
-        ("GET", "/api/{version}/leaderBoard/model5/getTree", AnyUserPolicy),
-        ("GET", "/api/{version}/leaderBoard/model6/getTree", AnyUserPolicy),
+        ("POST", "/api/{version}/affiliateAddress", AffiliatePolicy),
+        ("POST", "/api/{version}/affiliateBtc", AffiliatePolicy),
+        ("PUT", "/api/{version}/affiliateBtc", AffiliatePolicy),
+        ("POST", "/api/{version}/userAffiliateInfo/validationCode", AffiliatePolicy),
+        ("POST", "/api/{version}/ticket", AffiliatePolicy),
+        ("GET", "/api/{version}/ticketCategories/get_all", AffiliatePolicy),
+        ("POST", "/api/{version}/matrix/get_matrix_tree", AffiliatePolicy),
+        ("GET", "/api/{version}/matrix/uni_level", AffiliatePolicy),
+        ("GET", "/api/{version}/leaderBoard/model4/getTree", AffiliatePolicy),
+        ("GET", "/api/{version}/leaderBoard/model5/getTree", AffiliatePolicy),
+        ("GET", "/api/{version}/leaderBoard/model6/getTree", AffiliatePolicy),
         ("GET", "/api/{version}/userAffiliateInfo/getTotalAffiliatesByCountries", AnyUserPolicy),
-        ("GET", "/api/{version}/userAffiliateInfo/getTotalActiveMembers", AnyUserPolicy),
+        ("GET", "/api/{version}/userAffiliateInfo/getTotalActiveMembers", AffiliatePolicy),
 
         // Lists of affiliates and what the administration decides about them.
         ("GET", "/api/{version}/userAffiliateInfo/get_all", AdminPolicy),
         ("GET", "/api/{version}/userAffiliateInfo/get_all_paged", AdminPolicy),
         ("GET", "/api/{version}/userAffiliateInfo/get_all_without_authorization", AdminPolicy),
-        ("GET", "/api/{version}/userAffiliateInfo/get_last_registered_users", AdminPolicy),
+        ("GET", "/api/{version}/userAffiliateInfo/get_last_registered_users", PanelPolicy),
         ("GET", "/api/{version}/userAffiliateInfo/getUserByEmail/{email}", AdminPolicy),
         ("POST", "/api/{version}/userAffiliateInfo/get_accounts_eco_pool", AdminPolicy),
         ("POST", "/api/{version}/userAffiliateInfo/authorization_affiliates", AdminPolicy),
@@ -281,18 +315,18 @@ public static class SessionProtection
         ("PUT", "/api/{version}/userAffiliateInfo/revert_activation/{id}", AdminPolicy),
         ("PUT", "/api/{version}/userAffiliateInfo/update_grading/{id}/{gradingId}", AdminPolicy),
         ("POST", "/api/{version}/auth/generate_hash", AdminPolicy),
-        ("GET", "/api/{version}/userAffiliateInfo/getMonthlyRegistrationsSummary", AdminPolicy),
+        ("GET", "/api/{version}/userAffiliateInfo/getMonthlyRegistrationsSummary", PanelPolicy),
         ("GET", "/api/{version}/affiliateAddress", AdminPolicy),
         ("POST", "/api/{version}/affiliateBtc/get_affiliates_btc_by_ids", AdminPolicy),
 
         // Users, roles and privileges.
         ("GET", "/api/{version}/user/get_all", AdminPolicy),
-        ("GET", "/api/{version}/user/get_user", AdminPolicy),
+        ("GET", "/api/{version}/user/get_user?id={accountId}", PanelOwnerPolicy),
         ("GET", "/api/{version}/user/get_users_rol_id", AdminPolicy),
-        ("PUT", "/api/{version}/user/update_password_user/{id}", AdminPolicy),
-        ("PUT", "/api/{version}/user/update_image_profile_url/{id}", AdminPolicy),
+        ("PUT", "/api/{version}/user/update_password_user/{accountId}", PanelOwnerPolicy),
+        ("PUT", "/api/{version}/user/update_image_profile_url/{accountId}", PanelOwnerPolicy),
         ("POST", "/api/{version}/user", AdminPolicy),
-        ("PUT", "/api/{version}/user/{id}", AdminPolicy),
+        ("PUT", "/api/{version}/user/{accountId}", PanelOwnerPolicy),
         ("DELETE", "/api/{version}/user/{id}", AdminPolicy),
         ("POST", "/api/{version}/role", AdminPolicy),
         ("PUT", "/api/{version}/role/{id}", AdminPolicy),
@@ -368,22 +402,15 @@ public static class SessionProtection
         proxy.Services.AddHttpClient(nameof(OpenSessions)).RemoveAllLoggers();
         proxy.Services.AddSingleton<OpenSessions>();
         proxy.Services.AddSingleton<IAuthorizationHandler, SessionHandler>();
-        proxy.Services.AddAuthorizationBuilder()
-            .AddPolicy(AdminPolicy, policy => policy
-                .AddAuthenticationSchemes(Scheme)
-                .AddRequirements(new SessionRequirement("admin")))
-            .AddPolicy(AnyUserPolicy, policy => policy
-                .AddAuthenticationSchemes(Scheme)
-                .AddRequirements(new SessionRequirement("admin", "affiliate")))
-            .AddPolicy(OwnerPolicy, policy => policy
-                .AddAuthenticationSchemes(Scheme)
-                .AddRequirements(new SessionRequirement("admin", "affiliate") { OwnAccountOnly = true }));
+        var policies = proxy.Services.AddAuthorizationBuilder();
+        foreach (var (name, requirement) in Policies)
+            policies.AddPolicy(name, policy => policy.AddAuthenticationSchemes(Scheme).AddRequirements(requirement));
 
         return proxy
             .LoadFromMemory(CreateRoutes(configuration), [])
             .AddTransforms(context =>
             {
-                var isProtected = context.Route.AuthorizationPolicy is AdminPolicy or AnyUserPolicy or OwnerPolicy;
+                var isProtected = Policies.ContainsKey(context.Route.AuthorizationPolicy ?? "");
                 context.AddRequestTransform(transform =>
                 {
                     var headers = transform.ProxyRequest.Headers;
@@ -539,11 +566,15 @@ public static class SessionProtection
         return response.WriteAsJsonAsync(new { success = false, code = status, reason, message });
     }
 
-    private sealed class SessionRequirement(params string[] tokenTypes) : IAuthorizationRequirement
+    /// <summary>Who gets through. Whoever is not named does not.</summary>
+    private sealed class SessionRequirement : IAuthorizationRequirement
     {
-        public string[] TokenTypes { get; } = tokenTypes;
+        public bool Affiliates { get; init; }
 
-        /// <summary>Affiliates only reach the account in the path when it is theirs.</summary>
+        /// <summary>Null when it does not depend on the role.</summary>
+        public string[]? PanelRoles { get; init; } = Administrators;
+
+        /// <summary>Only what belongs to the account of the session, except for the administrators.</summary>
         public bool OwnAccountOnly { get; init; }
     }
 
@@ -554,9 +585,17 @@ public static class SessionProtection
             AuthorizationHandlerContext context, SessionRequirement requirement)
         {
             var tokenType = context.User.FindFirstValue("token_type");
+            var role = context.User.FindFirstValue(ClaimTypes.Role);
             var request = (context.Resource as HttpContext)?.Request;
-            var isAllowed = requirement.TokenTypes.Contains(tokenType)
-                            && (!requirement.OwnAccountOnly || tokenType == "admin" || IsOwnAccount(context.User, request));
+            var isAdministrator = tokenType == "admin" && Administrators.Contains(role);
+            var isNamed = tokenType switch
+            {
+                "admin" => requirement.PanelRoles?.Contains(role) ?? true,
+                "affiliate" => requirement.Affiliates,
+                _ => false,
+            };
+            var isAllowed = isNamed
+                            && (!requirement.OwnAccountOnly || isAdministrator || IsOwnAccount(context.User, request));
             if (isAllowed)
             {
                 context.Succeed(requirement);
@@ -564,10 +603,11 @@ public static class SessionProtection
             }
 
             logger.LogWarning(
-                "[Gateway] Protected route without the required session: {Method} {Route}, session: {TokenType}, origin: {Origin}",
+                "[Gateway] Protected route without the required session: {Method} {Route}, session: {TokenType}, role: {Role}, origin: {Origin}",
                 request?.Method,
                 (request?.HttpContext.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText,
                 tokenType ?? "none",
+                role,
                 request?.Headers.Origin.ToString());
 
             if (!IsEnforced(configuration)) context.Succeed(requirement);

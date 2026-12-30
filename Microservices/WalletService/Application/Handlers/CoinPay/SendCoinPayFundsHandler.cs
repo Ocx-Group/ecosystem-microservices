@@ -116,7 +116,7 @@ public class SendCoinPayFundsHandler : IRequestHandler<SendCoinPayFundsCommand, 
             return await _coinPayAdapter.SendFunds(new SendFundRequest
             {
                 IdCurrency = Constants.UsdtIdCurrency,
-                IdNetwork = payout.BrandId == 1 ? Constants.UsdtIdNetwork : Constants.BnbIdNetwork,
+                IdNetwork = CoinPayConstants.UsdtNetworkOf(payout.BrandId),
                 Address = payout.Address,
                 Amount = (int)decimal.Round(payout.Amount),
                 Details = Constants.SendFundsConcept,

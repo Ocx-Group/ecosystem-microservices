@@ -1,0 +1,9 @@
+[Unit]
+Description=Reiniciar servicios de Ecosystem que no responden
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target

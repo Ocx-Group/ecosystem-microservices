@@ -16,6 +16,7 @@ public sealed class SessionClosingTests(ClosingGatewayFixture gateway) : IClassF
 {
     private const string UserRoute = "/api/v1/ticketCategories/get_all";
     private const string AdminRoute = "/api/v1/user/get_all";
+    private const string HomeRoute = "/api/v1/userAffiliateInfo/get_last_registered_users";
 
     private static int _unknownAccount = 5000;
 
@@ -67,6 +68,32 @@ public sealed class SessionClosingTests(ClosingGatewayFixture gateway) : IClassF
 
         Assert.False(await IsOpenAsync(Session("admin", 1030, "old"), AdminRoute));
         Assert.False(await IsOpenAsync(Session("admin", 1030), AdminRoute));
+    }
+
+    /// <summary>What the session may do is written in it, so with another role they have to sign in again.</summary>
+    [Fact]
+    public async Task ChangingTheRole_ClosesTheSessionsOpenedWithThePreviousOne()
+    {
+        gateway.Sessions.Set("admin", 1035, "same", role: "Administrador");
+        Assert.True(await IsOpenAsync(PanelSession(1035, "Administrador"), AdminRoute));
+
+        gateway.Sessions.Set("admin", 1035, "same", role: "subAdministrador");
+        await Task.Delay(ClosingGatewayFixture.Recheck * 1.2);
+
+        Assert.False(await IsOpenAsync(PanelSession(1035, "Administrador"), AdminRoute));
+        Assert.True(await IsOpenAsync(PanelSession(1035, "subAdministrador"), HomeRoute));
+    }
+
+    /// <summary>The account service may be the previous version for some minutes, or the user may have no role.</summary>
+    [Theory]
+    [InlineData(1036, null, "Administrador", true)]
+    [InlineData(1037, "", "", true)]
+    [InlineData(1038, "", "Administrador", false)]
+    public async Task RoleThatIsNotKnown_ClosesNothing(int account, string? stored, string inSession, bool isOpen)
+    {
+        gateway.Sessions.Set("admin", account, "same", role: stored);
+
+        Assert.Equal(isOpen, await IsOpenAsync(PanelSession(account, inSession), HomeRoute));
     }
 
     /// <summary>The panel numbers its users on its own, so the same number is someone else.</summary>
@@ -203,6 +230,9 @@ public sealed class SessionClosingTests(ClosingGatewayFixture gateway) : IClassF
         await Assert.ThrowsAnyAsync<Exception>(() => SayAsync(closed));
         await SayAsync(other);
     }
+
+    private static string PanelSession(int account, string role)
+        => SessionTokens.Create("admin", account: account.ToString(), stamp: "same", role: role);
 
     private static string Session(string tokenType, int account, string? stamp = null, TimeSpan? openedAgo = null)
         => SessionTokens.Create(tokenType, account: account.ToString(), stamp: stamp, openedAgo: openedAgo);

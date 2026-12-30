@@ -8,7 +8,8 @@ namespace Ecosystem.AccountService.Application.Services;
 /// <summary>Which sessions of an account are open.</summary>
 /// <param name="Stamp">The one they have to carry, or null when none is open: the account was deleted, or is an inactive panel user.</param>
 /// <param name="AcceptsUnstamped">Whether the ones opened before there were stamps go on.</param>
-public sealed record SessionState(string? Stamp, bool AcceptsUnstamped);
+/// <param name="Role">The one the sessions of a panel user have to carry. Null for affiliates.</param>
+public sealed record SessionState(string? Stamp, bool AcceptsUnstamped, string? Role = null);
 
 public interface ISessionStates
 {
@@ -35,7 +36,7 @@ public sealed class SessionStates(
 
     public async Task<SessionState?> FindAsync(string tokenType, long accountId, long brandId)
     {
-        string? password;
+        string? password, role = null;
         bool open;
         switch (tokenType)
         {
@@ -48,6 +49,7 @@ public sealed class SessionStates(
                     ? await users.GetUserByIdAsync((int)accountId, brandId)
                     : null;
                 (open, password) = (user is not null && user.Status is not false, user?.Password);
+                role = user is null ? null : AdminAccessTokenIssuer.RoleOf(user);
                 break;
             default:
                 return null;
@@ -56,7 +58,8 @@ public sealed class SessionStates(
         return open
             ? new SessionState(
                 AccessTokenWriter.Stamp(settings.Value, tokenType, accountId, password),
-                await counter.CountAsync(ChangeOf(tokenType, accountId)) == 0)
+                await counter.CountAsync(ChangeOf(tokenType, accountId)) == 0,
+                role)
             : new SessionState(null, false);
     }
 

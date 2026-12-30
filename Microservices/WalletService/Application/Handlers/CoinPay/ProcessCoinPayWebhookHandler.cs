@@ -96,7 +96,21 @@ public class ProcessCoinPayWebhookHandler : IRequestHandler<ProcessCoinPayWebhoo
             return false;
         }
 
-        var (statusId, amount) = await ResolvePayment(notification, transaction, reference);
+        var (statusId, amount, isUsdt) = await ResolvePayment(notification, transaction, reference);
+
+        // The purchase is in dollars, so the same number in another currency does not pay for it.
+        if (isUsdt == false)
+        {
+            _logger.LogWarning(
+                "CoinPay transaction {IdTransaction} for reference {Reference} was not paid in USDT; nothing is credited",
+                notification.IdTransaction, reference);
+            return false;
+        }
+
+        if (isUsdt is null)
+            _logger.LogWarning(
+                "CoinPay does not name the currency of transaction {IdTransaction} for reference {Reference}",
+                notification.IdTransaction, reference);
 
         if (amount < transaction.Amount)
         {
@@ -177,15 +191,16 @@ public class ProcessCoinPayWebhookHandler : IRequestHandler<ProcessCoinPayWebhoo
     }
 
     /// <summary>
-    /// Anybody can write a webhook, so the status and the amount are the ones CoinPay gives when asked.
+    /// Anybody can write a webhook, so the status, the amount and the currency are the ones CoinPay gives when asked.
     /// A payment that cannot be confirmed throws: the answer is an error and CoinPay sends it again.
     /// </summary>
-    private async Task<(int StatusId, decimal Amount)> ResolvePayment(
+    private async Task<(int StatusId, decimal Amount, bool? IsUsdt)> ResolvePayment(
         WebhookNotificationRequest notification, Transaction transaction, string reference)
     {
         var announced = notification.TransactionStatus?.Id ?? 0;
         if (_appSettings.CoinPay?.ConfirmWithProvider == false)
-            return (announced, notification.Amount);
+            return (announced, notification.Amount, CoinPayConstants.IsUsdt(
+                notification.Currency?.Id, notification.Currency?.Code, notification.Currency?.Name));
 
         var payment = await _coinPayAdapter.GetPayment(notification.IdTransaction)
             ?? throw new InvalidOperationException(
@@ -199,7 +214,7 @@ public class ProcessCoinPayWebhookHandler : IRequestHandler<ProcessCoinPayWebhoo
             throw new InvalidOperationException(
                 $"CoinPay transaction {notification.IdTransaction} is announced as paid, but CoinPay gives status {payment.StatusId}.");
 
-        return (payment.StatusId, payment.Amount);
+        return (payment.StatusId, payment.Amount, payment.IsUsdt);
     }
 
     private async Task CreditPurchase(Transaction transaction, long brandId)

@@ -1,0 +1,228 @@
+# Todo el sistema en un solo servidor. PostgreSQL sigue siendo el administrado de DigitalOcean.
+# Los secretos no estan aqui: solo en /opt/ecosystem/secrets, en el servidor.
+name: ecosystem
+
+x-comun: &comun
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+# La imagen de .NET no trae curl ni wget.
+x-salud: &salud
+  test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 60s
+  start_interval: 3s
+
+x-dotnet: &dotnet
+  ASPNETCORE_ENVIRONMENT: Production
+  ASPNETCORE_HTTP_PORTS: "8080"
+
+x-dotnet-grpc: &dotnet-grpc
+  <<: *dotnet
+  ASPNETCORE_GRPC_PORT: "50051"
+  RabbitMQ__Host: rabbitmq://rabbitmq:5672
+
+x-jwt: &jwt
+  Jwt__Issuer: Ecosystem
+  Jwt__Audience: Ecosystem
+
+x-archivos: &archivos
+  ObjectStorage__BucketName: ecosystem-storage
+  ObjectStorage__Region: nyc3
+  ObjectStorage__PublicBaseUrl: https://ecosystem-storage.nyc3.digitaloceanspaces.com
+
+x-espera-configuracion: &espera-configuracion
+  rabbitmq: { condition: service_healthy }
+  configuration-service: { condition: service_healthy }
+
+services:
+  # Unico contenedor con puertos abiertos.
+  caddy:
+    <<: *comun
+    image: caddy:2.10-alpine
+    ports: ["80:80", "443:443"]
+    environment:
+      MODO_TLS: ${MODO_TLS:?falta en .env}
+      ACME_EMAIL: ${ACME_EMAIL:?falta en .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+      - caddy_data:/data
+    mem_limit: 128m
+
+  rabbitmq:
+    <<: *comun
+    image: rabbitmq:3.13-alpine
+    # RabbitMQ guarda los datos bajo el nombre del equipo: si cambia, no los encuentra.
+    hostname: rabbitmq
+    env_file: [{ path: ./secrets/rabbitmq-servidor.env, format: raw }]
+    volumes: ["rabbitmq_data:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 15s
+      timeout: 15s
+      retries: 6
+      start_period: 60s
+      start_interval: 5s
+    mem_limit: 512m
+
+  redis:
+    <<: *comun
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "300", "1", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 192m
+
+  configuration-service:
+    <<: *comun
+    image: ${REGISTRO}/configuration-service:${TAG_SERVICIOS:-latest}
+    environment:
+      <<: *jwt
+      ASPNETCORE_ENVIRONMENT: Production
+      Kestrel__Endpoints__Http__Url: http://0.0.0.0:8080
+      Kestrel__Endpoints__Http__Protocols: Http1
+      Kestrel__Endpoints__Grpc__Url: http://0.0.0.0:50051
+      Kestrel__Endpoints__Grpc__Protocols: Http2
+      ConnectionStrings__RedisConnection: redis:6379
+      RabbitMQ__Host: rabbitmq://rabbitmq:5672
+    env_file:
+      - { path: ./secrets/jwt.env, format: raw }
+      - { path: ./secrets/db.env, format: raw }
+      - { path: ./secrets/rabbitmq.env, format: raw }
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck: *salud
+    mem_limit: 384m
+
+  account-service:
+    <<: *comun
+    image: ${REGISTRO}/account-service:${TAG_SERVICIOS:-latest}
+    environment:
+      <<: [*dotnet-grpc, *jwt, *archivos]
+      GrpcServices__ConfigurationService: http://configuration-service:50051
+      GoogleAuth__ClientIds__0: 378354244505-86veruf9kchr221e953erkp8jbrq8883.apps.googleusercontent.com
+      GoogleAuth__ClientIds__1: 378354244505-njjch822319jnpid67vbkd8gq8mnm9vq.apps.googleusercontent.com
+      GoogleAuth__ClientIds__2: 378354244505-og1ep1ouapeduggjj5l7r89uc9kqkg37.apps.googleusercontent.com
+      Jwt__AdminTokenLifetimeMinutes: "720"
+      ConnectionStrings__RedisConnection: redis:6379
+      # Caddy ya entrega la IP real. Sin activar para no cambiar el comportamiento durante la mudanza.
+      # CallerAddressHeader: X-Real-IP
+    env_file:
+      - { path: ./secrets/jwt.env, format: raw }
+      - { path: ./secrets/db.env, format: raw }
+      - { path: ./secrets/rabbitmq.env, format: raw }
+      - { path: ./secrets/spaces.env, format: raw }
+    depends_on:
+      <<: *espera-configuracion
+      redis: { condition: service_healthy }
+    healthcheck: *salud
+    mem_limit: 512m
+
+  inventory-service:
+    <<: *comun
+    image: ${REGISTRO}/inventory-service:${TAG_SERVICIOS:-latest}
+    environment:
+      <<: [*dotnet-grpc, *archivos]
+      GrpcServices__ConfigurationService: http://configuration-service:50051
+    env_file:
+      - { path: ./secrets/db.env, format: raw }
+      - { path: ./secrets/rabbitmq.env, format: raw }
+      - { path: ./secrets/spaces.env, format: raw }
+    depends_on: *espera-configuracion
+    healthcheck: *salud
+    mem_limit: 384m
+
+  notification-service:
+    <<: *comun
+    image: ${REGISTRO}/notification-service:${TAG_SERVICIOS:-latest}
+    environment:
+      <<: *dotnet-grpc
+      GrpcServices__ConfigurationService: http://configuration-service:50051
+    env_file:
+      - { path: ./secrets/db.env, format: raw }
+      - { path: ./secrets/rabbitmq.env, format: raw }
+      - { path: ./secrets/brevo.env, format: raw }
+    depends_on: *espera-configuracion
+    healthcheck: *salud
+    mem_limit: 256m
+
+  wallet-service:
+    <<: *comun
+    image: ${REGISTRO}/wallet-service:${TAG_SERVICIOS:-latest}
+    environment:
+      <<: [*dotnet-grpc, *jwt]
+      GrpcServices__AccountService: http://account-service:50051
+      GrpcServices__InventoryService: http://inventory-service:50051
+      GrpcServices__ConfigurationService: http://configuration-service:50051
+      ConnectionStrings__RedisConnection: redis:6379
+      AppSettings__Endpoints__CoinPayURL: https://api.coinpay.cr
+      AppSettings__CoinPay__UserId: "46616"
+      AppSettings__CoinPay__ConfirmWithProvider: "true"
+      AppSettings__Endpoints__ConPaymentsURL: https://www.coinpayments.net
+    env_file:
+      - { path: ./secrets/jwt.env, format: raw }
+      - { path: ./secrets/db-wallet.env, format: raw }
+      - { path: ./secrets/rabbitmq.env, format: raw }
+      - { path: ./secrets/coinpay.env, format: raw }
+      - { path: ./secrets/coinpayments.env, format: raw }
+    depends_on:
+      <<: *espera-configuracion
+      redis: { condition: service_healthy }
+    healthcheck: *salud
+    mem_limit: 512m
+
+  gateway-service:
+    <<: *comun
+    image: ${REGISTRO}/gateway-service:${TAG_SERVICIOS:-latest}
+    environment:
+      <<: [*dotnet, *jwt]
+      CORS_ALLOWED_ORIGINS: https://ecosystemfx.net,https://www.ecosystemfx.net,https://recybotia.com,https://recycoin.net
+      Services__AccountService: http://account-service:8080
+      Services__WalletService: http://wallet-service:8080
+      Services__InventoryService: http://inventory-service:8080
+      Services__ConfigurationService: http://configuration-service:8080
+      Services__NotificationService: http://notification-service:8080
+      SessionProtection__Enforce: "true"
+      RabbitMQ__Host: rabbitmq://rabbitmq:5672
+    env_file:
+      - { path: ./secrets/jwt.env, format: raw }
+      - { path: ./secrets/rabbitmq.env, format: raw }
+    healthcheck: *salud
+    mem_limit: 384m
+
+  ecosystem-web:
+    <<: *comun
+    image: ${REGISTRO}/ecosystem-web:${TAG_ECOSYSTEM_WEB:-latest}
+    mem_limit: 128m
+
+  recycoin-web:
+    <<: *comun
+    image: ${REGISTRO}/recycoin-web:${TAG_RECYCOIN_WEB:-latest}
+    mem_limit: 128m
+
+  recybot-web:
+    <<: *comun
+    image: ${REGISTRO}/recybot-web:${TAG_RECYBOT_WEB:-latest}
+    mem_limit: 128m
+
+  # No arranca con el resto: lo lanza actualizar.sh antes de cambiar los servicios.
+  migrator:
+    image: ${REGISTRO}/migrator:${TAG_SERVICIOS:-latest}
+    profiles: [migrar]
+    env_file: [{ path: ./secrets/migrator.env, format: raw }]
+    mem_limit: 384m
+
+volumes:
+  caddy_data:
+  rabbitmq_data:
+  redis_data:

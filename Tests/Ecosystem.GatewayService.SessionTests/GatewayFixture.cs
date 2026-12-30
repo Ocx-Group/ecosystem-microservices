@@ -71,6 +71,9 @@ public class GatewayFixture : IAsyncLifetime
     private static readonly string GatewayDirectory =
         Path.Combine(FindRepositoryRoot(), "Microservices", "GatewayService", "Api");
 
+    /// <summary>Each service would watch its settings for changes, and the system only allows so many.</summary>
+    private const string WithoutWatchingSettings = "--hostBuilder:reloadConfigOnChange=false";
+
     private readonly List<WebApplication> _services = [];
 
     public HttpClient Client { get; } = new();
@@ -79,15 +82,11 @@ public class GatewayFixture : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        var port = GetFreePort();
-        GatewayAddress = new Uri($"http://127.0.0.1:{port}");
-        Client.BaseAddress = GatewayAddress;
-
         List<string> args =
         [
-            $"--urls={GatewayAddress}",
             $"--contentRoot={GatewayDirectory}",
             "--environment=Production",
+            WithoutWatchingSettings,
             "--Logging:LogLevel:Default=Error",
             "--Logging:LogLevel:Yarp=Error",
             $"--SessionProtection:Enforce={EnforcesSession}",
@@ -105,8 +104,20 @@ public class GatewayFixture : IAsyncLifetime
         }
 
         var entryPoint = Assembly.Load("Ecosystem.GatewayService.Api").EntryPoint!;
-        var gateway = Task.Run(() => entryPoint.Invoke(null, [args.ToArray()]));
-        await WaitUntilHealthyAsync(gateway);
+        for (var attempt = 1; Client.BaseAddress is null; attempt++)
+        {
+            GatewayAddress = new Uri($"http://127.0.0.1:{GetFreePort()}");
+            string[] all = [.. args, $"--urls={GatewayAddress}"];
+            try
+            {
+                await WaitUntilHealthyAsync(Task.Run(() => entryPoint.Invoke(null, [all])));
+                Client.BaseAddress = GatewayAddress;
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is IOException && attempt < 5)
+            {
+                // Another server of the tests, which run at the same time, has just taken that port.
+            }
+        }
     }
 
     public async Task DisposeAsync()
@@ -135,6 +146,7 @@ public class GatewayFixture : IAsyncLifetime
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             ContentRootPath = Directory.CreateTempSubdirectory("gateway-tests-").FullName,
+            Args = [WithoutWatchingSettings],
         });
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -192,12 +204,13 @@ public class GatewayFixture : IAsyncLifetime
 
     private async Task WaitUntilHealthyAsync(Task gateway)
     {
+        using var client = new HttpClient();
         for (var attempt = 0; attempt < 100; attempt++)
         {
             if (gateway.IsFaulted) await gateway;
             try
             {
-                if ((await Client.GetAsync("/health")).IsSuccessStatusCode) return;
+                if ((await client.GetAsync(new Uri(GatewayAddress, "/health"))).IsSuccessStatusCode) return;
             }
             catch (HttpRequestException)
             {
@@ -337,8 +350,8 @@ internal sealed class SessionBook : ISessionStates
     public volatile bool Fails;
     public volatile bool Hangs;
 
-    public void Set(string tokenType, long account, string? stamp, bool acceptsUnstamped = false)
-        => _states[$"{tokenType}:{account}"] = new SessionState(stamp, acceptsUnstamped);
+    public void Set(string tokenType, long account, string? stamp, bool acceptsUnstamped = false, string? role = null)
+        => _states[$"{tokenType}:{account}"] = new SessionState(stamp, acceptsUnstamped, role);
 
     public int TimesAsked(string tokenType, long account) => _asked.GetValueOrDefault($"{tokenType}:{account}");
 

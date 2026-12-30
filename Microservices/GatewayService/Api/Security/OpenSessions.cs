@@ -6,7 +6,7 @@ namespace Ecosystem.GatewayService.Api.Security;
 
 /// <summary>
 /// Whether a valid session is still open. Changing the password closes the ones opened with the previous one,
-/// which the account service recognizes by the stamp they carry.
+/// which the account service recognizes by the stamp they carry. So does changing the role of a panel user.
 /// </summary>
 /// <remarks>
 /// What it answers is good for a while, so a session closes some seconds after the change. While it does not
@@ -47,16 +47,15 @@ public sealed class OpenSessions(
             return true;
 
         var address = $"/internal/sessions/{Uri.EscapeDataString(tokenType)}/{account}?brandId={brand}";
-        var stamp = session.FindFirstValue(StampClaim);
         var now = clock.GetUtcNow();
 
         var known = await LookAsync(address, now - Recheck);
-        if (known.State is null || known.State.Accepts(stamp)) return true;
+        if (known.State is null || known.State.Accepts(session)) return true;
         if (known.LookedAt - OpenedAt(session) > ClockDifference) return false;
 
         // Opened after that, perhaps by whoever has just changed the password.
         known = await LookAsync(address, now);
-        return known.LookedAt < now || known.State is null || known.State.Accepts(stamp);
+        return known.LookedAt < now || known.State is null || known.State.Accepts(session);
     }
 
     /// <summary>What is known, asking again when it is older than <paramref name="notBefore"/>.</summary>
@@ -89,8 +88,11 @@ public sealed class OpenSessions(
 
     private sealed record Known(State? State, DateTimeOffset LookedAt);
 
-    private sealed record State(string? Stamp, bool AcceptsUnstamped)
+    /// <param name="Role">Null when it says nothing about roles, as for affiliates.</param>
+    private sealed record State(string? Stamp, bool AcceptsUnstamped, string? Role)
     {
-        public bool Accepts(string? stamp) => stamp is null ? AcceptsUnstamped : stamp == Stamp;
+        public bool Accepts(ClaimsPrincipal session)
+            => (session.FindFirstValue(StampClaim) is { } stamp ? stamp == Stamp : AcceptsUnstamped)
+               && (Role is null || Role == (session.FindFirstValue(ClaimTypes.Role) ?? ""));
     }
 }

@@ -23,6 +23,7 @@ using Ecosystem.WalletService.Domain.Responses;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
+using NoticeCurrency = Ecosystem.WalletService.Domain.Requests.CoinPayRequest.Currency;
 using WalletRequestModel = Ecosystem.WalletService.Domain.Requests.WalletRequest.WalletRequest;
 
 namespace Ecosystem.GatewayService.SessionTests;
@@ -139,6 +140,54 @@ public sealed class PaymentNoticeTests
 
         Assert.True(await CoinPayNoticeAsync());
         Assert.Single(_credited);
+    }
+
+    /// <summary>The purchase is in dollars: 100 of any other currency are not 100 dollars.</summary>
+    [Theory]
+    [InlineData("""{"id":5,"name":"Dogecoin","code":"DOGE"}""")]
+    [InlineData("""{"id":1}""")]
+    [InlineData("""{"id":40,"name":"Tether MXN","code":"MXNT"}""")]
+    [InlineData("""{"code":"BTC"}""")]
+    [InlineData("\"DOGE\"")]
+    [InlineData("5")]
+    [InlineData("99999999999999")]
+    public async Task CoinPay_PaymentInAnotherCurrency_CreditsNothing(string currency)
+    {
+        _coinPayAnswer = CoinPayAnswerIn(currency);
+
+        Assert.False(await CoinPayNoticeAsync());
+        Assert.Empty(_credited);
+        Assert.False(_purchase.Acredited);
+    }
+
+    /// <summary>A payment is opened in USDT, so an answer that does not name the currency is not a reason to reject it.</summary>
+    [Theory]
+    [InlineData("""{"id":19}""")]
+    [InlineData("""{"id":"19","name":"Tether","code":"USDT"}""")]
+    [InlineData("""{"id":40,"name":"Tether","code":"usdt.bep20"}""")]
+    [InlineData("""{"Id":0,"Name":"USDT BEP20"}""")]
+    [InlineData("\"USDT\"")]
+    [InlineData("19")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("\"\"")]
+    public async Task CoinPay_PaymentInUsdt_IsCredited(string currency)
+    {
+        _coinPayAnswer = CoinPayAnswerIn(currency);
+
+        Assert.True(await CoinPayNoticeAsync());
+        Assert.Single(_credited);
+    }
+
+    [Theory]
+    [InlineData(5, "DOGE", false)]
+    [InlineData(19, "USDT", true)]
+    public async Task CoinPay_WithoutConfirmation_LooksAtTheCurrencyOfTheNotice(int id, string code, bool isCredited)
+    {
+        _settings.CoinPay!.ConfirmWithProvider = false;
+
+        Assert.Equal(isCredited, await CoinPayNoticeAsync(currency: new NoticeCurrency { Id = id, Code = code }));
+        Assert.Equal(isCredited ? 1 : 0, _credited.Count);
     }
 
     [Fact]
@@ -319,14 +368,14 @@ public sealed class PaymentNoticeTests
 
     private static Dictionary<string, string> Headers => new() { ["Hmac"] = "signature" };
 
-    private Task<bool> CoinPayNoticeAsync(int status = 2, decimal amount = 100)
+    private Task<bool> CoinPayNoticeAsync(int status = 2, decimal amount = 100, NoticeCurrency? currency = null)
         => new ProcessCoinPayWebhookHandler(
                 Fake<ICoinPayAdapter>(), Fake<ITransactionRepository>(), Fake<IInvoiceRepository>(),
                 Fake<IAccountServiceAdapter>(), Products(), Fake<IExternalPaymentStrategy>(), Fake<ICacheService>(),
                 Fake<IUnitOfWork>(), Options.Create(_settings), NullLogger<ProcessCoinPayWebhookHandler>.Instance)
             .Handle(new ProcessCoinPayWebhookCommand(new WebhookNotificationRequest
             {
-                IdTransaction = 77, Amount = amount, Address = "0xabc",
+                IdTransaction = 77, Amount = amount, Address = "0xabc", Currency = currency,
                 UserChannel = new() { IdExternalIdentification = "4711" }, TransactionStatus = new() { Id = status },
             }), CancellationToken.None);
 
@@ -356,6 +405,9 @@ public sealed class PaymentNoticeTests
 
     private static string CoinPayAnswer(int status, decimal amount, string address = "0xabc")
         => JsonSerializer.Serialize(new { statusCode = 1, data = new { amount, address, transactionStatus = new { id = status } } });
+
+    private static string CoinPayAnswerIn(string currency)
+        => """{"data":{"amount":100,"address":"0xabc","transactionStatus":{"id":2},"currency":""" + currency + "}}";
 
     private static GetTransactionInfoResponse CoinPaymentsAnswer(int status, string error = "ok")
         => new() { Error = error, Result = new TransactionResult { Status = status, Receivedf = "100.00" } };
