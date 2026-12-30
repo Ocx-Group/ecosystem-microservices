@@ -44,6 +44,11 @@ public sealed class RedisAttemptCounter : IAttemptCounter, IAsyncDisposable
                 Add, [Prefix + key], [(long)window.TotalMilliseconds]),
             () => _fallback.AddAsync(key, window));
 
+    public Task<long> CountAsync(string key)
+        => TryAsync(
+            async database => (long?)await database.StringGetAsync(Prefix + key) ?? 0,
+            () => _fallback.CountAsync(key));
+
     public Task TakeBackAsync(string key)
         => TryAsync(
             async database => !(await database.ScriptEvaluateAsync(TakeBack, [Prefix + key])).IsNull,

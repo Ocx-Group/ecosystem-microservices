@@ -15,14 +15,19 @@ public class UpdatePasswordHandler : IRequestHandler<UpdatePasswordCommand, User
     private readonly ITenantContext _tenantContext;
     private readonly IMapper _mapper;
     private readonly IPasswordAttemptGuard _attempts;
+    private readonly ISessionStates _sessions;
+    private readonly IAdminAccessTokenIssuer _tokens;
 
     public UpdatePasswordHandler(
-        IUserRepository userRepository, ITenantContext tenantContext, IMapper mapper, IPasswordAttemptGuard attempts)
+        IUserRepository userRepository, ITenantContext tenantContext, IMapper mapper, IPasswordAttemptGuard attempts,
+        ISessionStates sessions, IAdminAccessTokenIssuer tokens)
     {
         _userRepository = userRepository;
         _tenantContext = tenantContext;
         _mapper = mapper;
         _attempts = attempts;
+        _sessions = sessions;
+        _tokens = tokens;
     }
 
     public async Task<UserDto?> Handle(UpdatePasswordCommand request, CancellationToken cancellationToken)
@@ -41,7 +46,11 @@ public class UpdatePasswordHandler : IRequestHandler<UpdatePasswordCommand, User
 
         user.Password = PasswordHelper.HashPassword(request.NewPassword);
         user = await _userRepository.UpdateUserAsync(user);
+        await _sessions.PasswordChangedAsync(AdminAccessTokenIssuer.TokenType, user.Id);
 
-        return _mapper.Map<UserDto>(user);
+        // Theirs was closed with the others.
+        var changed = _mapper.Map<UserDto>(user);
+        changed.Token = _tokens.Issue(user);
+        return changed;
     }
 }

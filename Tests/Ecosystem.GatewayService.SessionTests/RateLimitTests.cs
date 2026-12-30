@@ -44,6 +44,20 @@ public sealed class RateLimitTests(LimitedGatewayFixture gateway) : IClassFixtur
             "GET", PublicPage, "203.0.113.4",
             i => SessionTokens.Create("affiliate", key: "another-signing-key-with-at-least-32-bytes", account: $"{400 + i}")));
 
+    /// <summary>Otherwise whoever still has an old one could leave the owner without service.</summary>
+    [Fact]
+    public async Task SessionClosedByAPasswordChange_DoesNotUseUpTheOnesOfTheOwner()
+    {
+        gateway.Sessions.Set("affiliate", 501, "new");
+        var (old, current) = (
+            SessionTokens.Create("affiliate", account: "501", stamp: "old"),
+            SessionTokens.Create("affiliate", account: "501", stamp: "new"));
+
+        Assert.Equal(LimitedGatewayFixture.PermitLimit, await CountAcceptedAsync("GET", PublicPage, "203.0.113.10", _ => old));
+
+        Assert.True(await IsAcceptedAsync("GET", PublicPage, "198.51.100.10", current));
+    }
+
     [Fact]
     public async Task EachAddress_HasItsOwn()
     {

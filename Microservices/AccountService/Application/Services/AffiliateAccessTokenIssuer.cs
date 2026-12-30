@@ -24,6 +24,8 @@ public sealed class AffiliateAccessTokenIssuer(IOptions<JwtSettings> options)
                 new Claim(ClaimTypes.Name, affiliate.Username),
                 new Claim(AccessTokenWriter.BrandIdClaim, affiliate.BrandId.ToString()),
                 new Claim(AccessTokenWriter.TokenTypeClaim, TokenType),
+                new Claim(AccessTokenWriter.StampClaim,
+                    AccessTokenWriter.Stamp(_settings, TokenType, affiliate.Id, affiliate.Password)),
             ],
             Math.Clamp(_settings.AffiliateTokenLifetimeMinutes, 5, MaxLifetimeMinutes));
 }

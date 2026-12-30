@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using Ecosystem.AccountService.Application.Settings;
 using Microsoft.IdentityModel.Tokens;
@@ -11,6 +12,9 @@ internal static class AccessTokenWriter
 {
     public const string BrandIdClaim = "brand_id";
     public const string TokenTypeClaim = "token_type";
+
+    /// <summary>Tells the sessions opened with the current password from the ones before it.</summary>
+    public const string StampClaim = "pwd_stamp";
 
     public static string Write(JwtSettings settings, IEnumerable<Claim> claims, int lifetimeMinutes)
     {
@@ -28,6 +32,17 @@ internal static class AccessTokenWriter
             notBefore: now,
             expires: now.AddMinutes(lifetimeMinutes),
             signingCredentials: credentials));
+    }
+
+    /// <summary>
+    /// Changes with the stored password. It is signed, because whoever has the token can read it, and covers
+    /// the account, so it says nothing about who shares a password.
+    /// </summary>
+    public static string Stamp(JwtSettings settings, string tokenType, long accountId, string? storedPassword)
+    {
+        var key = HMACSHA256.HashData(Encoding.UTF8.GetBytes(settings.Key), "session-stamp"u8);
+        var stamp = HMACSHA256.HashData(key, Encoding.UTF8.GetBytes($"{tokenType}\n{accountId}\n{storedPassword}"));
+        return Convert.ToHexString(stamp, 0, 16).ToLowerInvariant();
     }
 
     private static void Validate(JwtSettings settings)

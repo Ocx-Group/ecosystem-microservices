@@ -18,19 +18,25 @@ public class UpdateAffiliatePasswordHandler : IRequestHandler<UpdateAffiliatePas
     private readonly IMapper _mapper;
     private readonly IPasswordAttemptGuard _attempts;
     private readonly IEventBus _eventBus;
+    private readonly ISessionStates _sessions;
+    private readonly IAffiliateAccessTokenIssuer _tokens;
 
     public UpdateAffiliatePasswordHandler(
         IUserAffiliateInfoRepository repo,
         ITenantContext tenantContext,
         IMapper mapper,
         IPasswordAttemptGuard attempts,
-        IEventBus eventBus)
+        IEventBus eventBus,
+        ISessionStates sessions,
+        IAffiliateAccessTokenIssuer tokens)
     {
         _repo = repo;
         _tenantContext = tenantContext;
         _mapper = mapper;
         _attempts = attempts;
         _eventBus = eventBus;
+        _sessions = sessions;
+        _tokens = tokens;
     }
 
     public async Task<UsersAffiliatesDto?> Handle(UpdateAffiliatePasswordCommand request, CancellationToken ct)
@@ -47,6 +53,7 @@ public class UpdateAffiliatePasswordHandler : IRequestHandler<UpdateAffiliatePas
 
         user.Password = PasswordHelper.HashPassword(request.NewPassword!);
         user = await _repo.UpdateAffiliateAsync(user);
+        await _sessions.PasswordChangedAsync(AffiliateAccessTokenIssuer.TokenType, user.Id);
 
         // If it was not them, this is how they find out, and they can still recover the account.
         await _eventBus.Publish(new SendEmailEvent(
@@ -58,6 +65,10 @@ public class UpdateAffiliatePasswordHandler : IRequestHandler<UpdateAffiliatePas
             {
                 { "userName", user.Username }
             }));
-        return _mapper.Map<UsersAffiliatesDto>(user);
+
+        // Theirs was closed with the others.
+        var changed = _mapper.Map<UsersAffiliatesDto>(user);
+        changed.Token = _tokens.Issue(user);
+        return changed;
     }
 }

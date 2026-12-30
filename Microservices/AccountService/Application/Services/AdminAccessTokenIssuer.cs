@@ -9,6 +9,8 @@ namespace Ecosystem.AccountService.Application.Services;
 public sealed class AdminAccessTokenIssuer(IOptions<JwtSettings> options)
     : IAdminAccessTokenIssuer
 {
+    public const string TokenType = "admin";
+
     // A working day: every administrative action of the panel depends on this token.
     private const int MaxLifetimeMinutes = 12 * 60;
 
@@ -23,7 +25,9 @@ public sealed class AdminAccessTokenIssuer(IOptions<JwtSettings> options)
                 new Claim(ClaimTypes.Name, user.Username),
                 new Claim(ClaimTypes.Role, user.Rol?.Name ?? string.Empty),
                 new Claim(AccessTokenWriter.BrandIdClaim, user.BrandId.ToString()),
-                new Claim(AccessTokenWriter.TokenTypeClaim, "admin"),
+                new Claim(AccessTokenWriter.TokenTypeClaim, TokenType),
+                new Claim(AccessTokenWriter.StampClaim,
+                    AccessTokenWriter.Stamp(_settings, TokenType, user.Id, user.Password)),
             ],
             Math.Clamp(_settings.AdminTokenLifetimeMinutes, 5, MaxLifetimeMinutes));
 }

@@ -1,3 +1,4 @@
+using Ecosystem.AccountService.Api;
 using Ecosystem.AccountService.Api.GrpcServices;
 using Ecosystem.AccountService.Api.Hubs;
 using Ecosystem.AccountService.Api.Middlewares;
@@ -72,6 +73,7 @@ app.UseMiddleware<ExceptionMiddleware>();
 
 app.MapHealthChecks("/health");
 app.MapControllers();
+app.MapSessionStates();
 app.MapHub<TicketHubService>("/hubs/tickets");
 app.MapGrpcService<AccountGrpcService>();
 

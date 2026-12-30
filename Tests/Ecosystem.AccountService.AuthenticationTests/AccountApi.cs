@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text;
 using Asp.Versioning;
+using Ecosystem.AccountService.Api;
 using Ecosystem.AccountService.Api.Controllers;
 using Ecosystem.AccountService.Api.Hubs;
 using Ecosystem.AccountService.Api.Mappings;
@@ -14,6 +15,7 @@ using Ecosystem.AccountService.Infra.IoC;
 using Ecosystem.Domain.Core.Bus;
 using Ecosystem.Domain.Core.Caching;
 using Ecosystem.Domain.Core.Events;
+using Ecosystem.Infra.IoC.MultiTenancy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -140,7 +142,10 @@ public sealed class AccountApi : IAsyncLifetime
             if (!context.Request.Path.StartsWithSegments("/hubs")) context.Items["tenantId"] = (long)BrandId;
             return next(context);
         });
+        // The gateway asks here without the key of the service.
+        _service.UseWhen(context => context.Request.Path.StartsWithSegments("/internal"), app => app.UseTenantResolution());
         _service.MapControllers();
+        _service.MapSessionStates();
         _service.MapHub<TicketHubService>("/hubs/tickets");
         await _service.StartAsync();
         Client.BaseAddress = new Uri(_service.Services.GetRequiredService<IServer>()
@@ -201,7 +206,7 @@ public sealed class AccountApi : IAsyncLifetime
         switch (method.Name)
         {
             case nameof(IUserAffiliateInfoRepository.GetAffiliateByIdAsync):
-                return Affiliates.Find(row => row.Id == (long)args[0]!);
+                return Affiliates.Find(row => row.Id == (long)args[0]! && row.BrandId == (long)args[1]!);
             case nameof(IUserAffiliateInfoRepository.FindAffiliateByIdAsync):
                 return Affiliates.Find(row => row.Id == (int)args[0]!);
             case nameof(IUserAffiliateInfoRepository.GetAffiliateByEmailAsync):
@@ -298,7 +303,7 @@ public sealed class AccountApi : IAsyncLifetime
             case nameof(IUserRepository.GetUserByUserNameAsync):
                 return Users.Find(row => row.Username == (string)args[0]!);
             case nameof(IUserRepository.GetUserByIdAsync):
-                return Users.Find(row => row.Id == (int)args[0]!);
+                return Users.Find(row => row.Id == (int)args[0]! && row.BrandId == (long)args[1]!);
             case nameof(IUserRepository.UpdateUserAsync):
                 Users.Save((User)args[0]!, row => row.Id == ((User)args[0]!).Id);
                 return Task.FromResult((User)args[0]!);

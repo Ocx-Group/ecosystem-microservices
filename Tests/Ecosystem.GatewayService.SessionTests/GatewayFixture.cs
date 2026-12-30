@@ -1,10 +1,14 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Asp.Versioning;
+using Ecosystem.AccountService.Api;
+using Ecosystem.AccountService.Application.Services;
 using Ecosystem.Domain.Core.MultiTenancy;
 using Ecosystem.Infra.IoC.MultiTenancy;
 using Microsoft.AspNetCore.Authorization;
@@ -49,6 +53,12 @@ public class GatewayFixture : IAsyncLifetime
     protected virtual string[] RateLimits =>
         ["--RateLimiting:PermitLimit=1000000", "--RateLimiting:LoginPermitLimit=1000000"];
 
+    /// <summary>How long the gateway trusts what it knows of a session. Unset, as in production.</summary>
+    protected virtual string[] SessionSettings => [];
+
+    /// <summary>What the account service answers about the sessions. Unless a test says so, all are open.</summary>
+    internal SessionBook Sessions { get; } = new();
+
     private static readonly (string Cluster, string Assembly)[] Services =
     [
         ("account-cluster", "Ecosystem.AccountService.Api"),
@@ -85,6 +95,7 @@ public class GatewayFixture : IAsyncLifetime
             $"--Jwt:Issuer={SessionTokens.Issuer}",
             $"--Jwt:Audience={SessionTokens.Issuer}",
             .. RateLimits,
+            .. SessionSettings,
         ];
 
         foreach (var (cluster, assembly) in Services)
@@ -133,6 +144,8 @@ public class GatewayFixture : IAsyncLifetime
             .AddApplicationPart(api);
         if (api.GetName().Name == "Ecosystem.AccountService.Api") controllers.AddNewtonsoftJson();
         builder.Services.AddSingleton<IControllerActivator, WithoutDependencies>();
+        builder.Services.AddSingleton<ISessionStates>(Sessions);
+        builder.Services.AddSingleton<IAuthorizationPolicyProvider, EveryoneAllowed>();
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddScoped<ISessionAccount, HttpContextSessionAccount>();
         builder.Services.AddApiVersioning(options =>
@@ -142,9 +155,13 @@ public class GatewayFixture : IAsyncLifetime
         }).AddMvc();
 
         var service = builder.Build();
+        service.UseWebSockets();
         service.MapControllers();
+        // The real address, so the gateway and the service cannot stop understanding each other.
+        if (api.GetName().Name == "Ecosystem.AccountService.Api") service.MapSessionStates();
         service.Map("/hubs/{**path}", context =>
         {
+            if (context.WebSockets.IsWebSocketRequest) return EchoAsync(context);
             Describe(context);
             return context.Response.WriteAsync(ReachedPrefix + context.Request.QueryString);
         });
@@ -208,6 +225,21 @@ public class GatewayFixture : IAsyncLifetime
         throw new DirectoryNotFoundException("EcosystemMicroservices.slnx not found.");
     }
 
+    private static async Task EchoAsync(HttpContext context)
+    {
+        using var socket = await context.WebSockets.AcceptWebSocketAsync();
+        var buffer = new byte[100];
+        try
+        {
+            while (await socket.ReceiveAsync(buffer, context.RequestAborted) is { MessageType: not WebSocketMessageType.Close } message)
+                await socket.SendAsync(buffer.AsMemory(0, message.Count), message.MessageType, true, context.RequestAborted);
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException)
+        {
+            // Cut off by the gateway.
+        }
+    }
+
     private static void Describe(HttpContext context)
     {
         var (seen, sent) = (context.Response.Headers, context.Request.Headers);
@@ -235,6 +267,17 @@ public class GatewayFixture : IAsyncLifetime
         public int Order => int.MaxValue;
         public void OnActionExecuting(ActionExecutingContext context) => context.Result = Answer(context);
         public void OnActionExecuted(ActionExecutedContext context) { }
+    }
+
+    /// <summary>What each service asks for on its own is not looked at here, only what the gateway lets through.</summary>
+    private sealed class EveryoneAllowed : IAuthorizationPolicyProvider
+    {
+        private static readonly AuthorizationPolicy Policy =
+            new AuthorizationPolicyBuilder().RequireAssertion(_ => true).Build();
+
+        public Task<AuthorizationPolicy?> GetPolicyAsync(string policyName) => Task.FromResult<AuthorizationPolicy?>(Policy);
+        public Task<AuthorizationPolicy> GetDefaultPolicyAsync() => Task.FromResult(Policy);
+        public Task<AuthorizationPolicy?> GetFallbackPolicyAsync() => Task.FromResult<AuthorizationPolicy?>(null);
     }
 
     /// <summary>The actions never run, so their controllers need nothing.</summary>
@@ -274,4 +317,38 @@ public sealed class LimitedGatewayFixture : GatewayFixture
         $"--RateLimiting:PermitLimit={PermitLimit}", $"--RateLimiting:LoginPermitLimit={LoginPermitLimit}",
         "--RateLimiting:WindowSeconds=600", "--RateLimiting:QueueLimit=0",
     ];
+}
+
+/// <summary>Looks at the sessions again every second instead of every half minute.</summary>
+public sealed class ClosingGatewayFixture : GatewayFixture
+{
+    public static readonly TimeSpan Recheck = TimeSpan.FromSeconds(1);
+
+    protected override string[] SessionSettings => [$"--SessionProtection:RecheckSeconds={Recheck.TotalSeconds}"];
+}
+
+/// <summary>Takes the place of the stored passwords.</summary>
+internal sealed class SessionBook : ISessionStates
+{
+    private readonly ConcurrentDictionary<string, SessionState> _states = new();
+    private readonly ConcurrentDictionary<string, int> _asked = new();
+
+    /// <summary>The service answers with an error, or not at all.</summary>
+    public volatile bool Fails;
+    public volatile bool Hangs;
+
+    public void Set(string tokenType, long account, string? stamp, bool acceptsUnstamped = false)
+        => _states[$"{tokenType}:{account}"] = new SessionState(stamp, acceptsUnstamped);
+
+    public int TimesAsked(string tokenType, long account) => _asked.GetValueOrDefault($"{tokenType}:{account}");
+
+    public async Task<SessionState?> FindAsync(string tokenType, long accountId, long brandId)
+    {
+        _asked.AddOrUpdate($"{tokenType}:{accountId}", 1, (_, times) => times + 1);
+        if (Hangs) await Task.Delay(TimeSpan.FromSeconds(20));
+        if (Fails) throw new InvalidOperationException("No database.");
+        return _states.GetValueOrDefault($"{tokenType}:{accountId}") ?? new SessionState("unknown", true);
+    }
+
+    public Task PasswordChangedAsync(string tokenType, long accountId) => throw new NotSupportedException();
 }

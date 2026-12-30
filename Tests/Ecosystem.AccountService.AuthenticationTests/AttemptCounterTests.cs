@@ -43,6 +43,22 @@ public sealed class AttemptCounterTests : IAsyncLifetime
         Assert.Equal(1, await counter.AddAsync(_key + "-other", Window));
     }
 
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task Looking_AddsNothing(string kind)
+    {
+        var counter = Create(kind);
+
+        Assert.Equal(0, await counter.CountAsync(_key));
+        await counter.AddAsync(_key, Window);
+        await counter.AddAsync(_key, Window);
+
+        Assert.Equal(2, await counter.CountAsync(_key));
+        Assert.Equal(2, await counter.CountAsync(_key));
+        await counter.ClearAsync(_key);
+        Assert.Equal(0, await counter.CountAsync(_key));
+    }
+
     /// <summary>Otherwise whoever succeeds more often than they fail would earn attempts.</summary>
     [Theory]
     [MemberData(nameof(Kinds))]
@@ -81,6 +97,7 @@ public sealed class AttemptCounterTests : IAsyncLifetime
         Assert.Equal(2, await counter.AddAsync(_key, window));
         await Task.Delay(400);
 
+        Assert.Equal(0, await counter.CountAsync(_key));
         Assert.Equal(1, await counter.AddAsync(_key, window));
     }
 

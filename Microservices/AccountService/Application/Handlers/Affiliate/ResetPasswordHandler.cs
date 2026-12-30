@@ -16,16 +16,18 @@ public class ResetPasswordHandler : IRequestHandler<ResetPasswordCommand, bool>
     private readonly IEventBus _eventBus;
     private readonly IPasswordRecoveryLinks _links;
     private readonly IPasswordAttemptGuard _attempts;
+    private readonly ISessionStates _sessions;
 
     public ResetPasswordHandler(
         IUserAffiliateInfoRepository repo, ITenantContext tenantContext, IEventBus eventBus,
-        IPasswordRecoveryLinks links, IPasswordAttemptGuard attempts)
+        IPasswordRecoveryLinks links, IPasswordAttemptGuard attempts, ISessionStates sessions)
     {
         _repo = repo;
         _tenantContext = tenantContext;
         _eventBus = eventBus;
         _links = links;
         _attempts = attempts;
+        _sessions = sessions;
     }
 
     public async Task<bool> Handle(ResetPasswordCommand request, CancellationToken ct)
@@ -38,6 +40,7 @@ public class ResetPasswordHandler : IRequestHandler<ResetPasswordCommand, bool>
         user.Password = PasswordHelper.HashPassword(request.Password);
         user.VerificationCode = null;
         await _repo.UpdateAffiliateAsync(user);
+        await _sessions.PasswordChangedAsync(AffiliateAccessTokenIssuer.TokenType, user.Id);
         await _attempts.ForgetAsync(LoginAccounts.Affiliate(user.Id));
 
         await _eventBus.Publish(new SendEmailEvent(

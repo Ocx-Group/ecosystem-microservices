@@ -143,6 +143,8 @@ public static class IoCExtension
             Application.Services.MasterPasswordVerifier>();
         services.AddScoped<Application.Services.IPasswordRecoveryLinks,
             Application.Services.PasswordRecoveryLinks>();
+        services.AddScoped<Application.Services.ISessionStates,
+            Application.Services.SessionStates>();
         services.AddScoped<Application.Services.ISecurityCodeVerifier,
             Application.Services.SecurityCodeVerifier>();
 

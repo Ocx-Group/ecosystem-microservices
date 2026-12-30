@@ -83,6 +83,12 @@ public class UserAuthenticationHandler : IRequestHandler<UserAuthenticationComma
 
         if (user is not null && userAttempt is PasswordAttempt.Accepted)
         {
+            if (user.Status is false)
+            {
+                _logger.LogWarning("[UserAuthenticationHandler] | Inactive user: {UserName}", request.UserName);
+                return new AuthResultDto { ErrorMessage = "El usuario existe, pero no está activo." };
+            }
+
             _logger.LogInformation("[UserAuthenticationHandler] | User validated: {UserName}", request.UserName);
 
             var movement = _mapper.Map<LoginMovement>(request);

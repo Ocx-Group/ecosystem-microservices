@@ -346,17 +346,27 @@ public static class SessionProtection
                     if (context.Token.Length == 0) context.NoResult();
                     return Task.CompletedTask;
                 },
+                OnTokenValidated = async context =>
+                {
+                    if (!await context.HttpContext.RequestServices.GetRequiredService<OpenSessions>()
+                            .IsOpenAsync(context.Principal!))
+                        context.Fail("The password has changed since this session was opened.");
+                },
                 OnChallenge = context =>
                 {
                     context.HandleResponse();
-                    return RejectAsync(context.Response, StatusCodes.Status401Unauthorized,
-                        "session_required", "Tu sesión ha caducado. Vuelve a iniciar sesión.");
+                    return AskToSignInAsync(context.Response);
                 },
                 OnForbidden = context => RejectAsync(context.Response, StatusCodes.Status403Forbidden,
                     "session_forbidden", "Tu cuenta no tiene permiso para esta operación."),
             };
         });
 
+        proxy.Services.AddMemoryCache();
+        proxy.Services.AddSingleton(TimeProvider.System);
+        // Its requests are the same over and over, and the log is read by people.
+        proxy.Services.AddHttpClient(nameof(OpenSessions)).RemoveAllLoggers();
+        proxy.Services.AddSingleton<OpenSessions>();
         proxy.Services.AddSingleton<IAuthorizationHandler, SessionHandler>();
         proxy.Services.AddAuthorizationBuilder()
             .AddPolicy(AdminPolicy, policy => policy
@@ -400,6 +410,68 @@ public static class SessionProtection
                 });
             });
     }
+
+    /// <summary>
+    /// Closes what the policies of the routes do not see: the session that some services read from
+    /// Authorization, and the ticket chat, which stays connected for hours after being let through.
+    /// </summary>
+    public static IApplicationBuilder UseSessionClosing(this IApplicationBuilder app)
+        => app.Use(async (context, next) =>
+        {
+            var sessions = context.RequestServices.GetRequiredService<OpenSessions>();
+            if (!IsEnforced(context.RequestServices.GetRequiredService<IConfiguration>()))
+            {
+                await next(context);
+                return;
+            }
+
+            if (!await sessions.IsOpenAsync(context.User))
+            {
+                await AskToSignInAsync(context.Response);
+                return;
+            }
+
+            if (!context.Request.Path.StartsWithSegments("/hubs"))
+            {
+                await next(context);
+                return;
+            }
+
+            using var finished = new CancellationTokenSource();
+            var watching = AbortWhenClosedAsync(context, context.User, sessions, finished.Token);
+            try
+            {
+                await next(context);
+            }
+            finally
+            {
+                await finished.CancelAsync();
+                await watching;
+            }
+        });
+
+    private static async Task AbortWhenClosedAsync(
+        HttpContext context, ClaimsPrincipal session, OpenSessions sessions, CancellationToken finished)
+    {
+        using var timer = new PeriodicTimer(sessions.Recheck);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(finished))
+            {
+                if (await sessions.IsOpenAsync(session)) continue;
+                context.Abort();
+                return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Disconnected on its own.
+        }
+    }
+
+    private static Task AskToSignInAsync(HttpResponse response)
+        => RejectAsync(response, StatusCodes.Status401Unauthorized,
+            "session_required", "Tu sesión ha caducado. Vuelve a iniciar sesión.");
 
     /// <summary>When off, a missing session is only logged. Meant for the days the webs are being updated.</summary>
     private static bool IsEnforced(IConfiguration configuration)

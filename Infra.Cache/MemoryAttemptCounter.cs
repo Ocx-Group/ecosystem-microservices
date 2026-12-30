@@ -21,6 +21,10 @@ public sealed class MemoryAttemptCounter(TimeProvider clock) : IAttemptCounter
         return Task.FromResult(entry.Count);
     }
 
+    public Task<long> CountAsync(string key)
+        => Task.FromResult(
+            _entries.TryGetValue(key, out var entry) && entry.ExpiresAt > clock.GetUtcNow() ? entry.Count : 0);
+
     public Task TakeBackAsync(string key)
     {
         while (_entries.TryGetValue(key, out var current) && current.Count > 0

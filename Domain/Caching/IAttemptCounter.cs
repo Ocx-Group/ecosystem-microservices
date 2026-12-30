@@ -9,6 +9,9 @@ public interface IAttemptCounter
     /// <summary>Counts one more and returns how many there are. The time runs from the first one.</summary>
     Task<long> AddAsync(string key, TimeSpan window);
 
+    /// <summary>How many there are, without adding any.</summary>
+    Task<long> CountAsync(string key);
+
     /// <summary>Takes back one that should not count after all.</summary>
     Task TakeBackAsync(string key);
 

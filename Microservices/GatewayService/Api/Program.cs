@@ -152,6 +152,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.UseWebSockets();
+app.UseSessionClosing();
 app.MapReverseProxy();
 
 app.MapHealthChecks("/health", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
