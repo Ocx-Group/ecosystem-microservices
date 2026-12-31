@@ -44,6 +44,12 @@ public static class SessionProtection
 
     public const string Scheme = "Session";
 
+    /// <summary>
+    /// Who decides who the administrators are. The administrators do not: with one of their sessions, anyone would
+    /// make themselves another account to come back with.
+    /// </summary>
+    private const string SuperAdminPolicy = "super-admin-session";
+
     /// <summary>The administrators of the panel.</summary>
     private const string AdminPolicy = "admin-session";
 
@@ -55,6 +61,9 @@ public static class SessionProtection
 
     /// <summary>Panel users reach their own user. The administrators, all of them.</summary>
     private const string PanelOwnerPolicy = "panel-owner-session";
+
+    /// <summary>Panel users change their own user. The super administrator, all of them.</summary>
+    private const string PanelSelfPolicy = "panel-self-session";
 
     /// <summary>Any session, of the panel or of an affiliate.</summary>
     private const string AnyUserPolicy = "user-session";
@@ -69,14 +78,18 @@ public static class SessionProtection
     private const string CatchAll = "{**catch-all}";
 
     /// <summary>The names of the roles as the menu of the panel compares them.</summary>
-    private static readonly string[] Administrators = ["Administrador", "SUPER_ADMIN"];
+    private static readonly string[] SuperAdministrators = ["SUPER_ADMIN"];
+
+    private static readonly string[] Administrators = ["Administrador", .. SuperAdministrators];
 
     private static readonly Dictionary<string, SessionRequirement> Policies = new()
     {
+        [SuperAdminPolicy] = new() { PanelRoles = SuperAdministrators },
         [AdminPolicy] = new(),
         [PurchasesPolicy] = new() { PanelRoles = [.. Administrators, "subAdministrador"] },
         [PanelPolicy] = new() { PanelRoles = null },
         [PanelOwnerPolicy] = new() { PanelRoles = null, OwnAccountOnly = true },
+        [PanelSelfPolicy] = new() { PanelRoles = null, OwnAccountOnly = true, EveryAccountRoles = SuperAdministrators },
         [AnyUserPolicy] = new() { Affiliates = true, PanelRoles = null },
         [AffiliatePolicy] = new() { Affiliates = true },
         [OwnerPolicy] = new() { Affiliates = true, OwnAccountOnly = true },
@@ -323,16 +336,16 @@ public static class SessionProtection
         ("GET", "/api/{version}/user/get_all", AdminPolicy),
         ("GET", "/api/{version}/user/get_user?id={accountId}", PanelOwnerPolicy),
         ("GET", "/api/{version}/user/get_users_rol_id", AdminPolicy),
-        ("PUT", "/api/{version}/user/update_password_user/{accountId}", PanelOwnerPolicy),
-        ("PUT", "/api/{version}/user/update_image_profile_url/{accountId}", PanelOwnerPolicy),
-        ("POST", "/api/{version}/user", AdminPolicy),
-        ("PUT", "/api/{version}/user/{accountId}", PanelOwnerPolicy),
-        ("DELETE", "/api/{version}/user/{id}", AdminPolicy),
-        ("POST", "/api/{version}/role", AdminPolicy),
-        ("PUT", "/api/{version}/role/{id}", AdminPolicy),
-        ("DELETE", "/api/{version}/role/{id}", AdminPolicy),
-        ("POST", "/api/{version}/privilege", AdminPolicy),
-        ("PUT", "/api/{version}/privilege/{id}", AdminPolicy),
+        ("PUT", "/api/{version}/user/update_password_user/{accountId}", PanelSelfPolicy),
+        ("PUT", "/api/{version}/user/update_image_profile_url/{accountId}", PanelSelfPolicy),
+        ("POST", "/api/{version}/user", SuperAdminPolicy),
+        ("PUT", "/api/{version}/user/{accountId}", PanelSelfPolicy),
+        ("DELETE", "/api/{version}/user/{id}", SuperAdminPolicy),
+        ("POST", "/api/{version}/role", SuperAdminPolicy),
+        ("PUT", "/api/{version}/role/{id}", SuperAdminPolicy),
+        ("DELETE", "/api/{version}/role/{id}", SuperAdminPolicy),
+        ("POST", "/api/{version}/privilege", SuperAdminPolicy),
+        ("PUT", "/api/{version}/privilege/{id}", SuperAdminPolicy),
         ("GET", "/api/{version}/role/get_all", AdminPolicy),
         ("GET", "/api/{version}/role/get_rol", AdminPolicy),
         ("GET", "/api/{version}/privilege/get_all", AdminPolicy),
@@ -574,8 +587,10 @@ public static class SessionProtection
         /// <summary>Null when it does not depend on the role.</summary>
         public string[]? PanelRoles { get; init; } = Administrators;
 
-        /// <summary>Only what belongs to the account of the session, except for the administrators.</summary>
+        /// <summary>Only what belongs to the account of the session, except for <see cref="EveryAccountRoles"/>.</summary>
         public bool OwnAccountOnly { get; init; }
+
+        public string[] EveryAccountRoles { get; init; } = Administrators;
     }
 
     private sealed class SessionHandler(IConfiguration configuration, ILogger<SessionRequirement> logger)
@@ -587,7 +602,7 @@ public static class SessionProtection
             var tokenType = context.User.FindFirstValue("token_type");
             var role = context.User.FindFirstValue(ClaimTypes.Role);
             var request = (context.Resource as HttpContext)?.Request;
-            var isAdministrator = tokenType == "admin" && Administrators.Contains(role);
+            var reachesEveryAccount = tokenType == "admin" && requirement.EveryAccountRoles.Contains(role);
             var isNamed = tokenType switch
             {
                 "admin" => requirement.PanelRoles?.Contains(role) ?? true,
@@ -595,7 +610,7 @@ public static class SessionProtection
                 _ => false,
             };
             var isAllowed = isNamed
-                            && (!requirement.OwnAccountOnly || isAdministrator || IsOwnAccount(context.User, request));
+                            && (!requirement.OwnAccountOnly || reachesEveryAccount || IsOwnAccount(context.User, request));
             if (isAllowed)
             {
                 context.Succeed(requirement);

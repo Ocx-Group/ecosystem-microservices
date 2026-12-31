@@ -23,16 +23,18 @@ public sealed class OwnAccountOnlyAttribute(string argument, string property) : 
 
         if (context.HttpContext.RequestServices.GetRequiredService<ISessionAccount>().CanUse(account)) return;
 
-        // The same answer the gateway gives.
-        context.Result = new ObjectResult(new
-        {
-            success = false,
-            code = StatusCodes.Status403Forbidden,
-            reason = "session_forbidden",
-            message = "Tu cuenta no tiene permiso para esta operación.",
-        })
-        {
-            StatusCode = StatusCodes.Status403Forbidden,
-        };
+        context.Result = new SessionForbiddenResult();
     }
+}
+
+/// <summary>The same answer the gateway gives.</summary>
+public sealed class SessionForbiddenResult : ObjectResult
+{
+    public SessionForbiddenResult() : base(new
+    {
+        success = false,
+        code = StatusCodes.Status403Forbidden,
+        reason = "session_forbidden",
+        message = "Tu cuenta no tiene permiso para esta operación.",
+    }) => StatusCode = StatusCodes.Status403Forbidden;
 }

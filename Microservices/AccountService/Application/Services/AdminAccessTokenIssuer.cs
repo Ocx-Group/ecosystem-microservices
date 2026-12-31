@@ -16,8 +16,8 @@ public sealed class AdminAccessTokenIssuer(IOptions<JwtSettings> options)
 
     private readonly JwtSettings _settings = options.Value;
 
-    /// <summary>The roles that decide about the other users, named as in the menu of the panel.</summary>
-    public static bool IsAdministrator(User? user) => user?.Rol?.Name is "Administrador" or "SUPER_ADMIN";
+    /// <summary>The role that decides who else is in the panel, named as in its menu.</summary>
+    public static bool IsSuperAdministrator(User? user) => user?.Rol?.Name is "SUPER_ADMIN" && user.Status is not false;
 
     /// <summary>The role as the sessions carry it.</summary>
     public static string RoleOf(User user) => user.Rol?.Name ?? string.Empty;

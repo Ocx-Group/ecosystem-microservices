@@ -15,9 +15,18 @@ public sealed class InactivePanelUserTests : IAsyncLifetime
 
     private readonly AccountApi _api = new();
 
-    private User Admin => _api.Users.Rows.Single();
+    private User Admin => _api.Users.Rows.Single(row => row.Id == 1);
 
-    public Task InitializeAsync() => _api.InitializeAsync();
+    public async Task InitializeAsync()
+    {
+        await _api.InitializeAsync();
+        _api.Users.Rows.Add(new User
+        {
+            Id = 7, Username = "raiz", Email = "raiz@example.com", BrandId = AccountApi.BrandId, Status = true,
+            Rol = new Role { Name = "SUPER_ADMIN" },
+        });
+    }
+
     public Task DisposeAsync() => _api.DisposeAsync();
 
     [Fact]
@@ -90,7 +99,7 @@ public sealed class InactivePanelUserTests : IAsyncLifetime
     [Fact]
     public async Task EditingSomethingElse_DoesNotDeactivateThem()
     {
-        await _api.SendAsync("PUT", "user/1", new { phone = "555" });
+        await _api.SendAsync("PUT", "user/1", new { phone = "555" }, panelUser: 1);
 
         Assert.Equal((true, "555"), (Admin.Status, Admin.Phone));
         Assert.True((bool)(await _api.LoginAsync("admin", Password))["success"]!);
@@ -107,7 +116,8 @@ public sealed class InactivePanelUserTests : IAsyncLifetime
         Assert.False((bool)(await _api.LoginAsync("admin", Password))["success"]!);
     }
 
-    private Task<JObject> SetActiveAsync(bool active) => _api.SendAsync("PUT", "user/1", new { status = active });
+    private Task<JObject> SetActiveAsync(bool active)
+        => _api.SendAsync("PUT", "user/1", new { status = active }, panelUser: 7);
 
     private async Task<JObject> StateAsync()
         => JObject.Parse(await _api.Client.GetStringAsync($"/internal/sessions/admin/1?brandId={AccountApi.BrandId}"));

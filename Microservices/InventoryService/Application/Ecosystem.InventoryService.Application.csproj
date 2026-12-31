@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
-        <TargetFramework>net8.0</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
     </PropertyGroup>
@@ -12,7 +12,7 @@
         <PackageReference Include="Grpc.Net.ClientFactory" Version="2.62.0"/>
         <PackageReference Include="Grpc.Tools" Version="2.62.0" PrivateAssets="All"/>
         <PackageReference Include="MediatR" Version="12.2.0"/>
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2"/>
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16"/>
     </ItemGroup>
     <ItemGroup>
         <Protobuf Include="..\..\..\Domain\Protos\configuration.proto"

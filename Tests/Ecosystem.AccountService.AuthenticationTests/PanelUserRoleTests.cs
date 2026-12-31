@@ -5,14 +5,34 @@ using Xunit;
 namespace Ecosystem.AccountService.AuthenticationTests;
 
 /// <summary>
-/// Panel users edit their own data, but only administrators decide the role of anyone and who is active. The
-/// gateway leaves only their own user within reach of the rest.
+/// Panel users edit their own data. Who else there is, with which role and who is active is only up to the super
+/// administrator. The gateway already keeps the rest out, and the service does not take its word for it.
 /// </summary>
 public sealed class PanelUserRoleTests : IAsyncLifetime
 {
     private const int AdministratorRole = 1;
     private const int LimitedRole = 2;
     private const int LimitedUser = 5;
+    private const int Administrator = 1;
+    private const int SuperAdministrator = 7;
+
+    private static readonly object NewUser = new
+    {
+        rol_id = AdministratorRole, user_name = "nuevo", email = "nuevo@example.com", password = "Nuevo#2026", status = true,
+    };
+
+    /// <summary>What only the super administrator does, besides changing a user.</summary>
+    public static TheoryData<string, string, object?> Decisions => new()
+    {
+        { "POST", "user", NewUser },
+        { "DELETE", "user/5", null },
+        { "POST", "role", new { name = "SUPER_ADMIN", description = "x" } },
+        // The role of a user can also change by giving another name to the one they have.
+        { "PUT", "role/2", new { name = "SUPER_ADMIN", description = "x" } },
+        { "DELETE", "role/2", null },
+        { "POST", "privilege", new { rol_id = 2, menu_configuration_id = 1, can_create = true } },
+        { "PUT", "privilege/1", new { can_create = true } },
+    };
 
     private readonly AccountApi _api = new();
 
@@ -21,8 +41,10 @@ public sealed class PanelUserRoleTests : IAsyncLifetime
         await _api.InitializeAsync();
         AddUser(LimitedUser, "luis", LimitedRole, "subAdministrador");
         AddUser(6, "sin-rol", 0, null);
-        AddUser(7, "raiz", 3, "SUPER_ADMIN");
+        AddUser(SuperAdministrator, "raiz", 3, "SUPER_ADMIN");
         AddUser(8, "soporte", 4, "Soporte");
+        _api.Roles.Rows.Add(new Role { Id = LimitedRole, Name = "subAdministrador" });
+        _api.Privileges.Add(new Privilege { Id = 1, RolId = LimitedRole });
     }
 
     public Task DisposeAsync() => _api.DisposeAsync();
@@ -49,31 +71,93 @@ public sealed class PanelUserRoleTests : IAsyncLifetime
         Assert.Equal(role, (int)answer["data"]!["rol_id"]!);
     }
 
-    [Theory]
-    [InlineData(1)]
-    [InlineData(7)]
-    public async Task Administrators_ChangeTheRoleAndTheStatus(int administrator)
+    [Fact]
+    public async Task SuperAdministrator_ChangesTheRoleAndTheStatus()
     {
-        await UpdateAsync(LimitedUser, administrator, new { rol_id = AdministratorRole, status = false });
+        await UpdateAsync(LimitedUser, SuperAdministrator, new { rol_id = AdministratorRole, status = false });
 
         Assert.Equal((AdministratorRole, (bool?)false), (Stored(LimitedUser).RolId, Stored(LimitedUser).Status));
     }
 
     [Fact]
-    public async Task Administrators_ChangeTheirOwnToo()
+    public async Task Administrator_DoesNotChangeTheirOwnRole()
     {
-        await UpdateAsync(1, askedBy: 1, new { rol_id = LimitedRole });
+        await UpdateAsync(Administrator, Administrator, new { rol_id = 3, status = false, phone = "555" });
 
-        Assert.Equal(LimitedRole, Stored(1).RolId);
+        Assert.Equal((0, (bool?)true, "555"), ((int)Stored(1).RolId, Stored(1).Status, Stored(1).Phone));
     }
 
-    /// <summary>Deleted, or of another brand.</summary>
-    [Fact]
-    public async Task UserThatDoesNotExist_ChangesNoRole()
+    /// <summary>
+    /// The email is what opens the session with Google, so changing it to somebody is as good as their password.
+    /// Number 999 was deleted, or is of another brand.
+    /// </summary>
+    [Theory]
+    [InlineData(Administrator)]
+    [InlineData(LimitedUser)]
+    [InlineData(999)]
+    [InlineData(null)]
+    public async Task OtherUsers_AreChangedByNobodyElse(int? askedBy)
     {
-        await UpdateAsync(LimitedUser, askedBy: 999, new { rol_id = AdministratorRole });
+        foreach (var user in new[] { SuperAdministrator, 8 })
+        {
+            var before = Stored(user);
 
-        Assert.Equal(LimitedRole, Stored(LimitedUser).RolId);
+            var (_, answer) = await _api.TrySendAsync("PUT", $"user/{user}",
+                new { email = "ladron@example.com", rol_id = LimitedRole, status = false }, panelUser: askedBy);
+
+            Assert.False((bool)answer["success"]!);
+            Assert.Equal((before.Email, before.RolId, before.Status),
+                (Stored(user).Email, Stored(user).RolId, Stored(user).Status));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Decisions))]
+    public async Task WhoAdministrates_IsRefusedToEveryoneElse(string method, string path, object? body)
+    {
+        AddUser(11, "raiz-inactiva", 3, "SUPER_ADMIN", active: false);
+        var before = Everything();
+
+        foreach (var askedBy in new int?[] { Administrator, LimitedUser, 6, 8, 11, 999, null })
+        {
+            var (status, answer) = await _api.TrySendAsync(method, path, body, panelUser: askedBy);
+
+            // The answer of the gateway, which the webs already know.
+            Assert.Equal((403, "session_forbidden"), (status, (string?)answer["reason"]));
+            Assert.Equal(before, Everything());
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Decisions))]
+    public async Task WhoAdministrates_IsDecidedByTheSuperAdministrator(string method, string path, object? body)
+    {
+        var before = Everything();
+
+        var (status, answer) = await _api.TrySendAsync(method, path, body, panelUser: SuperAdministrator);
+
+        Assert.Equal((200, true), (status, (bool)answer["success"]!));
+        Assert.NotEqual(before, Everything());
+    }
+
+    [Fact]
+    public async Task NewAdministrator_SignsIn()
+    {
+        await _api.SendAsync("POST", "user", NewUser, panelUser: SuperAdministrator);
+
+        Assert.True((bool)(await _api.LoginAsync("nuevo", "Nuevo#2026"))["success"]!);
+    }
+
+    /// <summary>It is one password for every account of the brand, and support knows it.</summary>
+    [Fact]
+    public async Task MasterPassword_DoesNotOpenTheSuperAdministrator()
+    {
+        _api.MasterPassword = "Maestra#2026";
+        _api.Users.Rows.Single(row => row.Id == SuperAdministrator).Password = BCrypt.Net.BCrypt.HashPassword("Raiz#2026", 4);
+
+        Assert.False((bool)(await _api.LoginAsync("raiz", "Maestra#2026"))["success"]!);
+        Assert.True((bool)(await _api.LoginAsync("raiz", "Raiz#2026"))["success"]!);
+        Assert.True((bool)(await _api.LoginAsync("admin", "Maestra#2026"))["success"]!);
     }
 
     /// <summary>What the gateway compares with the role the session was opened with.</summary>
@@ -94,9 +178,14 @@ public sealed class PanelUserRoleTests : IAsyncLifetime
 
     private User Stored(int id) => _api.Users.Rows.Single(row => row.Id == id);
 
-    private void AddUser(int id, string userName, int roleId, string? role) => _api.Users.Rows.Add(new User
+    private string Everything() => string.Join('|',
+        _api.Users.Rows.Select(row => $"{row.Id}:{row.RolId}:{row.Status}")
+            .Concat(_api.Roles.Rows.Select(row => $"{row.Id}:{row.Name}"))
+            .Concat(_api.Privileges.Select(row => $"{row.Id}:{row.RolId}:{row.CanCreate}")));
+
+    private void AddUser(int id, string userName, int roleId, string? role, bool active = true) => _api.Users.Rows.Add(new User
     {
-        Id = id, Username = userName, Email = $"{userName}@example.com", BrandId = AccountApi.BrandId, Status = true,
+        Id = id, Username = userName, Email = $"{userName}@example.com", BrandId = AccountApi.BrandId, Status = active,
         RolId = roleId, Rol = role is null ? null! : new Role { Id = roleId, Name = role },
     });
 

@@ -57,20 +57,50 @@ public sealed class PanelRoleTests(GatewayFixture gateway) : IClassFixture<Gatew
     /// <summary>Every protected route that is not in the lists above, so a new one starts closed.</summary>
     public static TheoryData<string> AdministratorRoutes => [.. AllRoutes().Except(Purchases).Except(Everyone)];
 
-    public static TheoryData<string> ProtectedRoutes => [.. AllRoutes()];
+    public static TheoryData<string> SuperAdministratorRoutes => [.. Named(SessionProtectionTests.SuperAdministratorRoutes)];
+    public static TheoryData<string> OtherRoutes => [.. AllRoutes().Except(Named(SessionProtectionTests.SuperAdministratorRoutes))];
 
     private static IEnumerable<string> AllRoutes()
-        => new[] { SessionProtectionTests.AdminRoutes, SessionProtectionTests.UserRoutes, SessionProtectionTests.OwnAccountRoutes }
-            .SelectMany(routes => routes)
-            .Select(route => $"{route[0]} {string.Format((string)route[1], 9)}");
+        => Named(SessionProtectionTests.SuperAdministratorRoutes, SessionProtectionTests.AdminRoutes,
+            SessionProtectionTests.UserRoutes, SessionProtectionTests.OwnAccountRoutes);
+
+    private static IEnumerable<string> Named(params TheoryData<string, string>[] lists)
+        => lists.SelectMany(routes => routes).Select(route => $"{route[0]} {string.Format((string)route[1], 9)}");
 
     [Theory]
-    [MemberData(nameof(ProtectedRoutes))]
-    public async Task Administrators_ReachEverything(string route)
+    [MemberData(nameof(OtherRoutes))]
+    public async Task Administrators_ReachEverythingElse(string route)
     {
         Assert.True(await IsReachedAsync(route, Administrator));
         Assert.True(await IsReachedAsync(route, SuperAdministrator));
     }
+
+    /// <summary>
+    /// An administrator could otherwise make another one: by creating them, by changing the role of a user or the
+    /// name of a role, or by leaving another administrator with an email of theirs, which opens the session with Google.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(SuperAdministratorRoutes))]
+    public async Task WhoAdministrates_IsUpToTheSuperAdministratorOnly(string route)
+    {
+        Assert.True(await IsReachedAsync(route, SuperAdministrator));
+        foreach (var role in new[] { Administrator, "super_admin", "SUPER_ADMIN ", "SUPERADMIN" })
+            Assert.False(await IsReachedAsync(route, role), role);
+    }
+
+    [Theory]
+    [InlineData("POST", "/API/V1/USER")]
+    [InlineData("POST", "/api/v1/user/")]
+    [InlineData("POST", "/api/v1/user//")]
+    [InlineData("POST", "/api/v1.0/user")]
+    [InlineData("POST", "/api/v1/%75ser")]
+    [InlineData("POST", "/api/v1/auth/../user")]
+    [InlineData("POST", "/api/v1/user/9/..")]
+    [InlineData("PUT", "/api/v1/ROLE/5/")]
+    [InlineData("PUT", "/api/v1/user/9/../../role/5")]
+    public async Task DisguisedAddress_DoesNotLetAnAdministratorDecideIt(string method, string target)
+        => Assert.DoesNotContain(
+            GatewayFixture.ReachedPrefix, await gateway.SendRawAsync(method, target, PanelSession(Administrator)));
 
     /// <summary>
     /// Written as the menu compares them. Affiliate 9 is not panel user 9, so neither is theirs what belongs to
@@ -103,7 +133,7 @@ public sealed class PanelRoleTests(GatewayFixture gateway) : IClassFixture<Gatew
 
     [Theory]
     [MemberData(nameof(OwnUserRoutes))]
-    public async Task OwnUser_IsForEveryPanelUserAndTheRestForAdministrators(string route)
+    public async Task OwnUser_IsForEveryPanelUserAndTheRestForTheSuperAdministrator(string route)
     {
         var (own, other) = (string.Format(route, 9), string.Format(route, 10));
 
@@ -113,7 +143,9 @@ public sealed class PanelRoleTests(GatewayFixture gateway) : IClassFixture<Gatew
             Assert.False(await IsReachedAsync(other, role), role);
         }
 
-        Assert.True(await IsReachedAsync(other, Administrator));
+        // Administrators see the others, but only change themselves.
+        Assert.True(await IsReachedAsync(own, Administrator));
+        Assert.Equal(route.StartsWith("GET"), await IsReachedAsync(other, Administrator));
         Assert.True(await IsReachedAsync(other, SuperAdministrator));
         // Affiliate 9 is not panel user 9.
         Assert.False(await IsOpenToAsync(SessionTokens.Affiliate(), own));

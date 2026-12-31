@@ -55,6 +55,8 @@ public sealed class AccountApi : IAsyncLifetime
     public List<AffiliatesBtc> WithdrawalAddresses { get; } = [];
     public Table<UsersAffiliate> Affiliates { get; } = new();
     public Table<User> Users { get; } = new();
+    public Table<Role> Roles { get; } = new();
+    public List<Privilege> Privileges { get; } = [];
     public List<LoginMovement> Logins { get; } = [];
 
     /// <summary>Opens every affiliate of the brand. There is none unless a test sets it.</summary>
@@ -115,6 +117,8 @@ public sealed class AccountApi : IAsyncLifetime
         if (Counter is not null) builder.Services.AddSingleton(Counter);
         Replace<IUserAffiliateInfoRepository>(builder.Services, AnswerAffiliates);
         Replace<IUserRepository>(builder.Services, AnswerUsers);
+        Replace<IRoleRepository>(builder.Services, AnswerRoles);
+        Replace<IPrivilegeRepository>(builder.Services, AnswerPrivileges);
         Replace<IMasterPasswordRepository>(builder.Services, (_, _) => Task.FromResult(MasterPassword is null
             ? null
             : new MasterPassword { BrandId = BrandId, Password = Hash(MasterPassword) }));
@@ -171,6 +175,16 @@ public sealed class AccountApi : IAsyncLifetime
         string method, string path, object? body = null, string? sessionToken = null, string? address = null,
         int? panelUser = null)
     {
+        var (status, answer) = await TrySendAsync(method, path, body, sessionToken, address, panelUser);
+        Assert.True(status is >= 200 and < 300, $"{method} {path}: {status} {answer}");
+        return answer;
+    }
+
+    /// <summary>The same, for what may be refused.</summary>
+    public async Task<(int Status, JObject Answer)> TrySendAsync(
+        string method, string path, object? body = null, string? sessionToken = null, string? address = null,
+        int? panelUser = null)
+    {
         using var request = new HttpRequestMessage(new HttpMethod(method), "/api/v1/" + path);
         if (body is not null)
             request.Content = new StringContent(
@@ -180,9 +194,7 @@ public sealed class AccountApi : IAsyncLifetime
         // Whoever the gateway says that has the session.
         if (panelUser is not null) request.Headers.Add("X-Session-Panel-User", panelUser.ToString());
         using var response = await Client.SendAsync(request);
-        var text = await response.Content.ReadAsStringAsync();
-        Assert.True(response.IsSuccessStatusCode, $"{method} {path}: {(int)response.StatusCode} {text}");
-        return JObject.Parse(text);
+        return ((int)response.StatusCode, JObject.Parse(await response.Content.ReadAsStringAsync()));
     }
 
     /// <param name="address">What the network says.</param>
@@ -336,6 +348,48 @@ public sealed class AccountApi : IAsyncLifetime
             case nameof(IUserRepository.UpdateUserAsync):
                 Users.Save((User)args[0]!, row => row.Id == ((User)args[0]!).Id);
                 return Task.FromResult((User)args[0]!);
+            case nameof(IUserRepository.CreateUserAsync):
+                var created = (User)args[0]!;
+                created.Id = Users.Rows.Max(row => row.Id) + 1;
+                Users.Add(created);
+                return Task.FromResult(created);
+            case nameof(IUserRepository.DeleteUserAsync):
+                return Task.FromResult(Users.Rows.RemoveAll(row => row.Id == ((User)args[0]!).Id) == 1);
+            default:
+                throw new NotSupportedException(method.Name);
+        }
+    }
+
+    private object AnswerRoles(MethodInfo method, object?[] args)
+    {
+        switch (method.Name)
+        {
+            case nameof(IRoleRepository.GetRoleByIdAsync):
+                return Roles.Find(row => row.Id == (int)args[0]!);
+            case nameof(IRoleRepository.CreateRoleAsync):
+                Roles.Add((Role)args[0]!);
+                return Task.FromResult((Role)args[0]!);
+            case nameof(IRoleRepository.UpdateRoleAsync):
+                Roles.Save((Role)args[0]!, row => row.Id == ((Role)args[0]!).Id);
+                return Task.FromResult((Role)args[0]!);
+            case nameof(IRoleRepository.DeleteRoleAsync):
+                return Task.FromResult(Roles.Rows.RemoveAll(row => row.Id == ((Role)args[0]!).Id) == 1);
+            default:
+                throw new NotSupportedException(method.Name);
+        }
+    }
+
+    private object AnswerPrivileges(MethodInfo method, object?[] args)
+    {
+        switch (method.Name)
+        {
+            case nameof(IPrivilegeRepository.GetPrivilegeByIdAsync):
+                return Task.FromResult(Privileges.SingleOrDefault(row => row.Id == (int)args[0]!));
+            case nameof(IPrivilegeRepository.CreatePrivilegeAsync):
+                Privileges.Add((Privilege)args[0]!);
+                return Task.FromResult((Privilege)args[0]!);
+            case nameof(IPrivilegeRepository.UpdatePrivilegeAsync):
+                return Task.FromResult((Privilege)args[0]!);
             default:
                 throw new NotSupportedException(method.Name);
         }

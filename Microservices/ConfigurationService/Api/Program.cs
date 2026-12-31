@@ -5,6 +5,7 @@ using Ecosystem.ConfigurationService.Data.Context;
 using Ecosystem.ConfigurationService.Infra.IoC;
 using Ecosystem.Infra.Cache;
 using Ecosystem.Infra.IoC;
+using Ecosystem.Infra.IoC.Security;
 using Ecosystem.Infra.IoC.Extensions;
 using Ecosystem.Infra.IoC.MultiTenancy;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -63,15 +64,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
 builder.Services.AddAuthorization(options =>
 {
-    options.AddPolicy("BrandAdministrator", policy => policy
-        .RequireAuthenticatedUser()
-        .RequireClaim("token_type", "admin")
-        .RequireRole("Administrador")
-        .RequireAssertion(context =>
-        {
-            var rawBrandId = context.User.FindFirstValue("brand_id");
-            return long.TryParse(rawBrandId, out var brandId) && brandId > 0;
-        }));
+    options.AddBrandAdministratorPolicy();
 
     // Legacy endpoints expose operational policies beyond visual branding.
     // Dashboard tokens intentionally do not receive this claim.

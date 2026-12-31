@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Ecosystem.AccountService.Api.Security;
 using Ecosystem.AccountService.Application.Commands.User;
 using Ecosystem.AccountService.Application.Queries.User;
 using MediatR;
@@ -60,6 +61,7 @@ public class UserController : BaseController
     }
 
     [HttpPost]
+    [SuperAdministratorOnly]
     public async Task<IActionResult> CreateUser([FromBody] CreateUserCommand command, CancellationToken ct)
     {
         var user = await _mediator.Send(command, ct);
@@ -69,6 +71,7 @@ public class UserController : BaseController
     }
 
     [HttpDelete("{id}")]
+    [SuperAdministratorOnly]
     public async Task<IActionResult> DeleteUser(int id, CancellationToken ct)
     {
         var result = await _mediator.Send(new DeleteUserCommand(id), ct);

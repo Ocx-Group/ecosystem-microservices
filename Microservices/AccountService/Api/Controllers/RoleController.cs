@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Ecosystem.AccountService.Api.Security;
 using Ecosystem.AccountService.Application.Commands.Role;
 using Ecosystem.AccountService.Application.Queries.Role;
 using MediatR;
@@ -31,6 +32,7 @@ public class RoleController : BaseController
     }
 
     [HttpPost]
+    [SuperAdministratorOnly]
     public async Task<IActionResult> CreateRole([FromBody] CreateRoleCommand command, CancellationToken ct)
     {
         var result = await _mediator.Send(command, ct);
@@ -38,6 +40,7 @@ public class RoleController : BaseController
     }
 
     [HttpPut("{id:int}")]
+    [SuperAdministratorOnly]
     public async Task<IActionResult> UpdateRole([FromRoute] int id, [FromBody] UpdateRoleCommand command, CancellationToken ct)
     {
         var result = await _mediator.Send(command with { Id = id }, ct);
@@ -45,6 +48,7 @@ public class RoleController : BaseController
     }
 
     [HttpDelete("{id:int}")]
+    [SuperAdministratorOnly]
     public async Task<IActionResult> DeleteRole([FromRoute] int id, CancellationToken ct)
     {
         var result = await _mediator.Send(new DeleteRoleCommand(id), ct);

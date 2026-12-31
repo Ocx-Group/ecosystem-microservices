@@ -27,27 +27,16 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
         { "POST", "/api/v1/invoice/HandleDebitTransaction" },
         // Product images. Affiliates never upload them, and this service does not check the folder.
         { "POST", "/api/v1/inventory-storage/upload" },
-        // Users, roles and privileges.
-        { "POST", "/api/v1/user" },
-        { "PUT", "/api/v1/user/5" },
-        { "DELETE", "/api/v1/user/5" },
-        { "POST", "/api/v1/role" },
-        { "PUT", "/api/v1/role/5" },
-        { "DELETE", "/api/v1/role/5" },
-        { "POST", "/api/v1/privilege" },
-        { "PUT", "/api/v1/privilege/5" },
         // Outgoing mail and its templates.
         { "POST", "/api/v1/email/send" },
         { "POST", "/api/v1/template" },
         { "PUT", "/api/v1/template/5" },
         { "DELETE", "/api/v1/template/5" },
         { "POST", "/api/v1/invoice/SendInvitationsForUpcomingCourses?link=x&code=y" },
-        // Who the administrators are, and their own password and picture.
+        // Who the administrators are.
         { "GET", "/api/v1/user/get_all" },
         { "GET", "/api/v1/user/get_user?id=5" },
         { "GET", "/api/v1/user/get_users_rol_id?id=5" },
-        { "PUT", "/api/v1/user/update_password_user/5" },
-        { "PUT", "/api/v1/user/update_image_profile_url/5" },
         // Lists of affiliates and what the administration decides about them.
         { "GET", "/api/v1/userAffiliateInfo/get_all" },
         { "GET", "/api/v1/userAffiliateInfo/get_all_paged?pageSize=5" },
@@ -274,7 +263,26 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
         { "POST", "/api/v1/account-storage/upload" },
     };
 
+    /// <summary>
+    /// What makes someone an administrator, or lets in as one. Number 5 is another panel user: the session of the
+    /// tests is of number 9.
+    /// </summary>
+    public static TheoryData<string, string> SuperAdministratorRoutes => new()
+    {
+        { "POST", "/api/v1/user" },
+        { "PUT", "/api/v1/user/5" },
+        { "PUT", "/api/v1/user/update_password_user/5" },
+        { "PUT", "/api/v1/user/update_image_profile_url/5" },
+        { "DELETE", "/api/v1/user/5" },
+        { "POST", "/api/v1/role" },
+        { "PUT", "/api/v1/role/5" },
+        { "DELETE", "/api/v1/role/5" },
+        { "POST", "/api/v1/privilege" },
+        { "PUT", "/api/v1/privilege/5" },
+    };
+
     [Theory]
+    [MemberData(nameof(SuperAdministratorRoutes))]
     [MemberData(nameof(AdminRoutes))]
     [MemberData(nameof(UserRoutes))]
     public async Task ProtectedRoute_WithoutSession_IsRejected(string method, string path)
@@ -287,6 +295,7 @@ public sealed class SessionProtectionTests(GatewayFixture gateway) : IClassFixtu
         => await AssertReachedAsync(CreateRequest(method, path, SessionTokens.Admin()));
 
     [Theory]
+    [MemberData(nameof(SuperAdministratorRoutes))]
     [MemberData(nameof(AdminRoutes))]
     public async Task AdministratorRoute_WithAffiliateSession_IsRejected(string method, string path)
         => await AssertRejectedAsync(

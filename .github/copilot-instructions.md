@@ -420,8 +420,8 @@ Infrastructure/
 Each microservice has its own `Dockerfile`:
 
 ```dockerfile
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS base
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS base
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 # Multi-stage build: restore → build → publish → runtime
 ```
 
@@ -433,7 +433,7 @@ When generating code for this project, follow these rules:
 
 ### General
 
-- Use C# 12 / .NET 8.0 features (file-scoped namespaces, primary constructors where appropriate)
+- Use C# 14 / .NET 10.0 features (file-scoped namespaces, primary constructors where appropriate)
 - Use `nullable` reference types (project-wide `<Nullable>enable</Nullable>`)
 - Use `async/await` consistently — never block with `.Result` or `.Wait()`
 - All public methods in repositories and handlers must be `async Task<T>`

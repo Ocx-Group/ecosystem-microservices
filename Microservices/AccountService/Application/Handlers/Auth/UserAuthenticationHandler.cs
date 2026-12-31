@@ -79,7 +79,9 @@ public class UserAuthenticationHandler : IRequestHandler<UserAuthenticationComma
             request.UserName, _tenantContext.TenantId);
         var userAttempt = user?.Password is null
             ? PasswordAttempt.Rejected
-            : await TryPassword(LoginAccounts.PanelUser(user.Id), user.Id, user.Password, request);
+            // Support knows the master password, and must not get to decide who the administrators are.
+            : await TryPassword(LoginAccounts.PanelUser(user.Id), user.Id, user.Password, request,
+                acceptsMasterPassword: !AdminAccessTokenIssuer.IsSuperAdministrator(user));
 
         if (user is not null && userAttempt is PasswordAttempt.Accepted)
         {
@@ -109,10 +111,12 @@ public class UserAuthenticationHandler : IRequestHandler<UserAuthenticationComma
         return new AuthResultDto { ErrorMessage = "Demasiados intentos fallidos. Espera 15 minutos o usa «olvidé mi contraseña»." };
     }
 
-    private Task<PasswordAttempt> TryPassword(string account, long accountId, string? hash, UserAuthenticationCommand request)
+    private Task<PasswordAttempt> TryPassword(
+        string account, long accountId, string? hash, UserAuthenticationCommand request, bool acceptsMasterPassword = true)
         => _attempts.TryAsync(
             new LoginAttempt(account, accountId, _tenantContext.TenantId, request.Password,
                 request.CallerAddress, request.IpAddress),
             async () => PasswordHelper.VerifyPassword(hash, request.Password)
-                        || await _masterPassword.IsValidAsync(_tenantContext.TenantId, request.Password));
+                        || (acceptsMasterPassword
+                            && await _masterPassword.IsValidAsync(_tenantContext.TenantId, request.Password)));
 }

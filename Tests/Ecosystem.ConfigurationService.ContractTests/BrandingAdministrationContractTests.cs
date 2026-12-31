@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
 using Ecosystem.ConfigurationService.Application.Commands.BrandConfiguration;
 using Ecosystem.ConfigurationService.Application.DTOs;
 using Ecosystem.ConfigurationService.Application.Handlers.BrandConfiguration;
@@ -6,6 +7,8 @@ using Ecosystem.ConfigurationService.Api.Controllers;
 using Ecosystem.ConfigurationService.Domain.Interfaces;
 using Ecosystem.Domain.Core.BrandConfiguration;
 using Ecosystem.Domain.Core.MultiTenancy;
+using Ecosystem.Infra.IoC.Security;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.AspNetCore.Authorization;
 using Xunit;
@@ -34,6 +37,27 @@ public sealed class BrandingAdministrationContractTests
             typeof(AuthorizeAttribute), inherit: true).Cast<AuthorizeAttribute>());
 
         Assert.Equal("BrandAdministrator", authorize.Policy);
+    }
+
+    /// <summary>The super administrator reaches what the administrators do, here and in the monthly commissions.</summary>
+    [Theory]
+    [InlineData("Administrador", "admin", "7", true)]
+    [InlineData("SUPER_ADMIN", "admin", "7", true)]
+    [InlineData("subAdministrador", "admin", "7", false)]
+    [InlineData("SUPER_ADMIN", "affiliate", "7", false)]
+    [InlineData("SUPER_ADMIN", "admin", "0", false)]
+    public async Task BrandAdministratorPolicy_IsForTheAdministratorsOfTheBrand(
+        string role, string tokenType, string brandId, bool isAllowed)
+    {
+        var services = new ServiceCollection().AddLogging()
+            .AddAuthorization(options => options.AddBrandAdministratorPolicy()).BuildServiceProvider();
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+            [new(ClaimTypes.Role, role), new("token_type", tokenType), new("brand_id", brandId)], "test"));
+
+        var result = await services.GetRequiredService<IAuthorizationService>()
+            .AuthorizeAsync(user, null, "BrandAdministrator");
+
+        Assert.Equal(isAllowed, result.Succeeded);
     }
 
     [Fact]

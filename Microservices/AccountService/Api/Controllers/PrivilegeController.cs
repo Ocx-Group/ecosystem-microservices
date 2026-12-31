@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Ecosystem.AccountService.Api.Security;
 using Ecosystem.AccountService.Application.Commands.Privilege;
 using Ecosystem.AccountService.Application.Queries.Privilege;
 using MediatR;
@@ -17,6 +18,7 @@ public class PrivilegeController : BaseController
         => _mediator = mediator;
 
     [HttpPost]
+    [SuperAdministratorOnly]
     public async Task<IActionResult> CreatePrivilege([FromBody] CreatePrivilegeCommand command, CancellationToken ct)
     {
         var result = await _mediator.Send(command, ct);
@@ -31,6 +33,7 @@ public class PrivilegeController : BaseController
     }
 
     [HttpPut("{id:int}")]
+    [SuperAdministratorOnly]
     public async Task<IActionResult> UpdatePrivilege([FromRoute] int id, [FromBody] UpdatePrivilegeCommand command, CancellationToken ct)
     {
         var result = await _mediator.Send(command with { Id = id }, ct);

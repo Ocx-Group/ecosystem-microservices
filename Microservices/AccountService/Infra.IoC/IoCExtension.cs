@@ -147,6 +147,8 @@ public static class IoCExtension
             Application.Services.PasswordRecoveryLinks>();
         services.AddScoped<Application.Services.IEmailConfirmations,
             Application.Services.EmailConfirmations>();
+        services.AddScoped<Application.Services.ISuperAdministration,
+            Application.Services.SuperAdministration>();
         services.AddScoped<Application.Services.ISessionStates,
             Application.Services.SessionStates>();
         services.AddScoped<Application.Services.ISecurityCodeVerifier,

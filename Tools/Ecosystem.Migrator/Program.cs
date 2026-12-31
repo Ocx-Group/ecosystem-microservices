@@ -5,6 +5,7 @@ using Ecosystem.InventoryService.Data.Context;
 using Ecosystem.NotificationService.Data.Context;
 using Ecosystem.WalletService.Data.Context;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -103,7 +104,10 @@ static void RegisterDbContext<TContext>(HostApplicationBuilder builder, string c
 
     builder.Services.AddDbContext<TContext>(options =>
         options.UseNpgsql(dataSource)
-            .UseSnakeCaseNamingConvention());
+            .UseSnakeCaseNamingConvention()
+            // The naming convention renames indexes that the snapshots keep under their original
+            // names, so the models never match and EF Core 9+ would refuse to migrate.
+            .ConfigureWarnings(warnings => warnings.Log(RelationalEventId.PendingModelChangesWarning)));
 }
 
 // Migrates a single DbContext with retry logic and PostgreSQL-specific error handling.

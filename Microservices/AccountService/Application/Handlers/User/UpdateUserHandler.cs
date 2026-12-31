@@ -14,18 +14,26 @@ public class UpdateUserHandler : IRequestHandler<UpdateUserCommand, UserDto?>
     private readonly ITenantContext _tenantContext;
     private readonly IMapper _mapper;
     private readonly ISessionAccount _sessionAccount;
+    private readonly ISuperAdministration _superAdministration;
 
     public UpdateUserHandler(
-        IUserRepository userRepository, ITenantContext tenantContext, IMapper mapper, ISessionAccount sessionAccount)
+        IUserRepository userRepository, ITenantContext tenantContext, IMapper mapper, ISessionAccount sessionAccount,
+        ISuperAdministration superAdministration)
     {
         _userRepository = userRepository;
         _tenantContext = tenantContext;
         _mapper = mapper;
         _sessionAccount = sessionAccount;
+        _superAdministration = superAdministration;
     }
 
     public async Task<UserDto?> Handle(UpdateUserCommand request, CancellationToken cancellationToken)
     {
+        // The email of a panel user opens their session with Google, so nobody else changes it either.
+        var isSuperAdministrator = await _superAdministration.IsAskingAsync();
+        if (!isSuperAdministrator && _sessionAccount.PanelUserId != request.Id)
+            return null;
+
         var user = await _userRepository.GetUserByIdAsync(request.Id, _tenantContext.TenantId);
 
         if (user is null || string.IsNullOrEmpty(user.Username) || string.IsNullOrEmpty(user.Email))
@@ -42,7 +50,7 @@ public class UpdateUserHandler : IRequestHandler<UpdateUserCommand, UserDto?>
         user.BrandId = _tenantContext.TenantId;
 
         // The profile of the panel sends these two back with the rest, so they are left as they were without a word.
-        if (await IsAskedByAnAdministratorAsync())
+        if (isSuperAdministrator)
         {
             user.RolId = request.RolId ?? user.RolId;
             user.Status = request.Status ?? user.Status;
@@ -51,9 +59,4 @@ public class UpdateUserHandler : IRequestHandler<UpdateUserCommand, UserDto?>
         user = await _userRepository.UpdateUserAsync(user);
         return _mapper.Map<UserDto>(user);
     }
-
-    /// <summary>Without a session there is nobody to look at: the gateway is not enforcing them.</summary>
-    private async Task<bool> IsAskedByAnAdministratorAsync()
-        => _sessionAccount.PanelUserId is not { } id
-           || AdminAccessTokenIssuer.IsAdministrator(await _userRepository.GetUserByIdAsync(id, _tenantContext.TenantId));
 }

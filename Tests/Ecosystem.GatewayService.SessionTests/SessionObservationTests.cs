@@ -6,6 +6,7 @@ namespace Ecosystem.GatewayService.SessionTests;
 public sealed class SessionObservationTests(ObservingGatewayFixture gateway) : IClassFixture<ObservingGatewayFixture>
 {
     [Theory]
+    [MemberData(nameof(SessionProtectionTests.SuperAdministratorRoutes), MemberType = typeof(SessionProtectionTests))]
     [MemberData(nameof(SessionProtectionTests.AdminRoutes), MemberType = typeof(SessionProtectionTests))]
     [MemberData(nameof(SessionProtectionTests.UserRoutes), MemberType = typeof(SessionProtectionTests))]
     [MemberData(nameof(SessionProtectionTests.OwnAccountRoutes), MemberType = typeof(SessionProtectionTests))]

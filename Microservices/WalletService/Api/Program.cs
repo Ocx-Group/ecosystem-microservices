@@ -2,6 +2,7 @@ using Ecosystem.Infra.Cache;
 using Ecosystem.WalletService.Data.Context;
 using Ecosystem.WalletService.Infra.IoC;
 using Ecosystem.Infra.IoC;
+using Ecosystem.Infra.IoC.Security;
 using Ecosystem.Infra.IoC.Extensions;
 using Ecosystem.Infra.IoC.MultiTenancy;
 using Ecosystem.WalletService.Api.Middlewares;
@@ -77,15 +78,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
 builder.Services.AddAuthorization(options =>
 {
-    options.AddPolicy("BrandAdministrator", policy => policy
-        .RequireAuthenticatedUser()
-        .RequireClaim("token_type", "admin")
-        .RequireRole("Administrador")
-        .RequireAssertion(context =>
-        {
-            var rawBrandId = context.User.FindFirstValue("brand_id");
-            return long.TryParse(rawBrandId, out var brandId) && brandId > 0;
-        }));
+    options.AddBrandAdministratorPolicy();
 });
 
 var rabbitHost = builder.Configuration["RabbitMQ:Host"] ?? "rabbitmq://localhost";
