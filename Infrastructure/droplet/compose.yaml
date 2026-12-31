@@ -116,6 +116,7 @@ services:
     environment:
       <<: [*dotnet-grpc, *jwt, *archivos]
       GrpcServices__ConfigurationService: http://configuration-service:50051
+      GrpcServices__WalletService: http://wallet-service:50051
       GoogleAuth__ClientIds__0: 378354244505-86veruf9kchr221e953erkp8jbrq8883.apps.googleusercontent.com
       GoogleAuth__ClientIds__1: 378354244505-njjch822319jnpid67vbkd8gq8mnm9vq.apps.googleusercontent.com
       GoogleAuth__ClientIds__2: 378354244505-og1ep1ouapeduggjj5l7r89uc9kqkg37.apps.googleusercontent.com
