@@ -3,6 +3,16 @@
 	servers {
 		protocols h1 h2
 	}
+	# Sin cabeceras, que llevan la sesion, y con las claves de la direccion tapadas.
+	log {
+		output stdout
+		format filter {
+			request>headers delete
+			request>tls delete
+			resp_headers delete
+			request>uri regexp "(?i)([?&](?:access_token|token|code|key|link|password|email)=|/(?:email_confirmation|getAffiliateByVerificationCode|getUserByEmail|reset)/)[^&/?]+" "${1}oculto"
+		}
+	}
 }
 
 # Con los archivos de /certs. Se uso en la mudanza, antes del cambio de DNS.
@@ -18,6 +28,8 @@
 (sitio) {
 	import tls_{$MODO_TLS} {args[0]}
 	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	log
+	log_append agente {header.User-Agent}
 }
 
 api.ecosystemfx.net {

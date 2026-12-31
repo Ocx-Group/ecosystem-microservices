@@ -29,6 +29,11 @@ La base de datos es aparte y no se pierde con el servidor.
   unos dos minutos. Con una sola copia, el servicio que cambia no responde mientras reinicia.
 - **Volver a una versión**: `TAG_SERVICIOS=sha-xxxxxxxx` en `/opt/ecosystem/.env` y `./actualizar.sh`.
 - **Ver qué pasa**: `docker compose ps`, `docker compose logs -f wallet-service`, `docker stats`.
+- **Registros**: se guardan 90 días o 5 GB y sobreviven a los despliegues (`systemd/journald-ecosystem.conf`, que
+  va en `/etc/systemd/journald.conf.d/ecosystem.conf`). `docker compose logs` solo enseña el contenedor actual;
+  para lo anterior, `journalctl -t ecosystem-wallet-service-1 --since "2 days ago"`. Las visitas, con IP, ruta y
+  resultado, están en `journalctl -t ecosystem-caddy-1 -o cat`, sin claves ni cabeceras. Las tres webs no se
+  guardan aparte: sus visitas ya están en las de Caddy.
 - **Conexiones a la base**: 15 para `wallet-service` y 5 para cada uno de los demás, por la red privada,
   porque la base admite 50 en total. Los topes están al final de `secrets/db.env` y `secrets/db-wallet.env`.
 - **SSH y la base solo admiten tu IP.** Si cambia, desde tu equipo:

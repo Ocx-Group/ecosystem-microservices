@@ -4,9 +4,15 @@ name: ecosystem
 
 x-comun: &comun
   restart: unless-stopped
+  # Al registro del sistema: con json-file se borraban en cada despliegue. Topes en systemd/journald-ecosystem.conf.
   logging:
-    driver: json-file
-    options: { max-size: "10m", max-file: "3" }
+    driver: journald
+    options: { tag: "{{.Name}}" }
+
+# Las visitas a las webs ya las anota Caddy, que tapa las claves que van en la direccion; nginx no.
+x-registro-web: &registro-web
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
 
 # La imagen de .NET no trae curl ni wget.
 x-salud: &salud
@@ -193,6 +199,8 @@ services:
       Services__ConfigurationService: http://configuration-service:8080
       Services__NotificationService: http://notification-service:8080
       SessionProtection__Enforce: "true"
+      # Cada peticion ya la anota Caddy sin las claves que van en la direccion; los fallos se siguen anotando.
+      Logging__LogLevel__Yarp.ReverseProxy.Forwarder: Warning
       RabbitMQ__Host: rabbitmq://rabbitmq:5672
     env_file:
       - { path: ./secrets/jwt.env, format: raw }
@@ -203,16 +211,19 @@ services:
   ecosystem-web:
     <<: *comun
     image: ${REGISTRO}/ecosystem-web:${TAG_ECOSYSTEM_WEB:-latest}
+    logging: *registro-web
     mem_limit: 128m
 
   recycoin-web:
     <<: *comun
     image: ${REGISTRO}/recycoin-web:${TAG_RECYCOIN_WEB:-latest}
+    logging: *registro-web
     mem_limit: 128m
 
   recybot-web:
     <<: *comun
     image: ${REGISTRO}/recybot-web:${TAG_RECYBOT_WEB:-latest}
+    logging: *registro-web
     mem_limit: 128m
 
   # No arranca con el resto: lo lanza actualizar.sh antes de cambiar los servicios.
